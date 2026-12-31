@@ -153,6 +153,21 @@ payloads have loaded. It is a single file; nothing else needs to be copied.
 **Restart the console before sending a new build.** The old overlay stays loaded
 in ShellUI until then, and a second copy of the payload will not start.
 
+### Payload Manager
+
+HLTB QuestLamp is available as a custom source in PS5 Payload Manager. Add this
+catalog URL under **Settings > Manage Sources**:
+
+```text
+https://raw.githubusercontent.com/RDX-Sci01/ps5-questLamp/main/payloads.json
+```
+
+The catalog lists the main payload only; `hltb-query.elf` remains a diagnostic
+utility. When publishing a release, update `payloads.json` with its version,
+versioned release asset filename and URL, date, and SHA-256 checksum so Payload
+Manager can detect and verify the update. Release ELF names follow
+`<payload>_v<version>.elf`.
+
 The Makefile can also send it for you:
 
 ```sh
