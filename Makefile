@@ -12,7 +12,9 @@ SQLITE_FLAGS := -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT
   -DSQLITE_DEFAULT_MEMSTATUS=0
 # Drop unused code, debug info and static symbols from the final payload.
 SLIM_LDFLAGS := -Wl,--gc-sections -Wl,-s
-.PHONY: all probe deploy-probe clean
+.PHONY: all probe deploy-probe clean deploy test inject-probe inject-trace remove-trace \
+  inject-native remove-native retry-native replace-native enable-native disable-native \
+  inspect-layout inject-render-probe remove-render-probe
 all: build/questlamp.elf build/hltb-query.elf
 probe: build/probe.elf
 build/probe.elf: tools/probe.c
@@ -31,7 +33,6 @@ deploy: build/questlamp.elf
 	python3 tools/snapshot_symbols.py
 
 HOST_CC ?= cc
-.PHONY: test deploy
 test: build/test-rest build/test-hltb build/test-storage build/test-runtime build/test-http
 	./build/test-rest
 	./build/test-hltb
@@ -151,7 +152,7 @@ build/questlamp.elf: tools/inject_native.cpp $(LOADER)/stable_shellui_injector.c
 	$(CXX) -DHLTB_NATIVE_AUTOSTART -DHLTB_NATIVE_WATCHER -DHLTB_NATIVE_SUPERVISOR -std=c++20 -Os $(SLIM_LDFLAGS) -Isrc -Ibuild -I$(LOADER) -I$(SHSRV) -o $@ $(filter %.cpp %.o,$^) -lSceNet -lSceSsl -lSceHttp2
 
 build/test-storage: tests/test_storage.c src/cache.c src/hltb.c src/catalog.c src/catalog_appdb.c src/catalog_snapshot.c third_party/cJSON/cJSON.c src/cache.h src/catalog.h src/hltb.h | build
-	$(HOST_CC) -Wno-deprecated-declarations -Wall -Wextra -Werror -g -fsanitize=address,undefined -DHLTB_CACHE_PATH='"cache.json"' -Isrc -Ithird_party/cJSON -o $@ $(filter %.c,$^)
+	$(HOST_CC) -Wno-deprecated-declarations -Wall -Wextra -Werror -g -fsanitize=address,undefined -DHLTB_CACHE_PATH='"cache.json"' -DHLTB_CACHE_LOCK_PATH='"cache.lock"' -DHLTB_CACHE_LEGACY_PATH='"legacy-cache.json"' -Isrc -Ithird_party/cJSON -o $@ $(filter %.c,$^)
 
 build/reset-native-marker.elf: tools/control_native.c src/native_protocol.h | build
 	$(CC) $(CFLAGS) -Isrc -DHLTB_NATIVE_CLEAR_MARKER -o $@ $<

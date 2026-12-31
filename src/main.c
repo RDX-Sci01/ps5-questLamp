@@ -36,8 +36,8 @@ int main(int argc, char **argv) {
     char label[320];
     if (hltb_format_metrics(&r, label, sizeof label))
         return 1;
-    if (!cached)
-        (void)hltb_cache_write(title, &r);
+    if (!cached && hltb_cache_write(title, &r))
+        fprintf(stderr, "Cache write failed; result was not saved.\n");
     printf("Source: %s\n", cached ? "file cache" : "HTTPS lookup");
     printf("HLTB game=%d title=%s seconds=%u\n%s\n", r.game_id, r.game_name, r.main_seconds, label);
     return 0;

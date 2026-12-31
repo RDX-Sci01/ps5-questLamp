@@ -2,7 +2,8 @@
 /* Run the real HTTP backend against deterministic SDK resource accounting. */
 #include "../src/http_ps5.c"
 #include <assert.h>
-static int fail, pools, ssls, https, templates, requests, phase, read_count;
+static int fail, timeout_fail_at, pools, ssls, https, templates, requests, phase, read_count,
+    timeout_calls;
 int sceNetInit(void) { return 0; }
 int sceNetPoolCreate(const char *n,int size,int flags) {
     (void)n;(void)size;(void)flags; if(fail==1)return -1; pools++; return 1;
@@ -21,6 +22,15 @@ int sceHttp2CreateTemplate(int a,const char *b,int c,int d) {
     (void)a;(void)b;(void)c;(void)d;if(fail==4)return -1;templates++;return 4;
 }
 int sceHttp2DeleteTemplate(int id) { assert(id==4 && templates==1 && !requests);templates--;return 0; }
+static int set_timeout(int id, uint32_t usec) {
+    assert(id==4 && usec==UINT32_C(15000000));
+    timeout_calls++;
+    return timeout_calls == timeout_fail_at ? -1 : 0;
+}
+int sceHttp2SetConnectTimeOut(int id, uint32_t usec) { return set_timeout(id,usec); }
+int sceHttp2SetResolveTimeOut(int id, uint32_t usec) { return set_timeout(id,usec); }
+int sceHttp2SetSendTimeOut(int id, uint32_t usec) { return set_timeout(id,usec); }
+int sceHttp2SetRecvTimeOut(int id, uint32_t usec) { return set_timeout(id,usec); }
 int sceHttp2CreateRequestWithURL(int a,const char *method,const char *url,uint64_t size) {
     (void)a;(void)url;(void)size; phase=!strcmp(method,"GET")?0:1;read_count=0;requests++;return 5;
 }
@@ -37,11 +47,13 @@ int sceHttp2ReadData(int id,void *buf,size_t size) {
 }
 int main(void) {
     for(int i=0;i<1000;i++) {
-        fail=i%6;hltb_result result={0};
+        fail=i<996?i%6:0;timeout_fail_at=i>=996?i-995:0;timeout_calls=0;hltb_result result={0};
         int rc=hltb_lookup("Game A",&result);
-        assert(fail?rc!=0:rc==0);
-        if(!fail)assert(result.main_seconds==3600 && result.completionist_seconds==10800);
+        assert((fail || timeout_fail_at) ? rc != 0 : rc == 0);
+        if(!fail&&!timeout_fail_at)assert(result.main_seconds==3600 && result.completionist_seconds==10800);
+        if(!fail&&!timeout_fail_at)assert(timeout_calls==4);
+        if(timeout_fail_at)assert(timeout_calls==timeout_fail_at);
         assert(!pools && !ssls && !https && !templates && !requests);
     }
-    puts("1000 lookups including partial-init/header failures released all network resources");
+    puts("1000 lookups including partial-init, timeout setup and header failures released all network resources");
 }

@@ -4,10 +4,13 @@
 #include "catalog.h"
 #include <assert.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
 static void put_be16(unsigned char *p, uint16_t v) { p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }
@@ -114,6 +117,15 @@ int main(void) {
     invalid = r;
     invalid.game_id = 0;
     assert(hltb_cache_write("invalid", &invalid) == -1);
+    assert(!mkdir("cache.lock", 0755));
+    assert(hltb_cache_write("Resident Evil Requiem", &r) == -1);
+    assert(!rmdir("cache.lock"));
+    int lock_fd = open("cache.lock", O_CREAT | O_RDWR, 0644);
+    assert(lock_fd >= 0 && !flock(lock_fd, LOCK_EX));
+    assert(hltb_cache_write("Resident Evil Requiem", &r) == -1);
+    assert(errno == ETIMEDOUT);
+    assert(!flock(lock_fd, LOCK_UN));
+    close(lock_fd);
     assert(hltb_cache_read("RESIDENT EVIL requiem", &out) == -1);
     assert(!mkdir("cache.json", 0700));
     assert(hltb_cache_write("Cannot replace unreadable cache", &r) == -1);
@@ -130,11 +142,89 @@ int main(void) {
     size_t damaged_n = fread(damaged_bytes, 1, sizeof damaged_bytes, damaged);
     fclose(damaged);
     assert(damaged_n == 7 && !memcmp(damaged_bytes, "{broken", 7));
+    char *oversized = malloc(HLTB_CACHE_BYTES + 1);
+    assert(oversized);
+    memset(oversized, 'x', HLTB_CACHE_BYTES + 1);
+    damaged = fopen("cache.json", "wb");
+    assert(damaged);
+    assert(fwrite(oversized, 1, HLTB_CACHE_BYTES + 1, damaged) == HLTB_CACHE_BYTES + 1);
+    fclose(damaged);
+    free(oversized);
+    assert(hltb_cache_write("Cannot replace oversized cache", &r) == -1);
+    struct stat damaged_stat;
+    assert(!stat("cache.json", &damaged_stat) &&
+           damaged_stat.st_size == HLTB_CACHE_BYTES + 1);
     unlink("cache.json");
+    strcpy(r.game_name, "Legacy source");
+    assert(!hltb_cache_write("Legacy source", &r));
+    assert(!rename("cache.json", "legacy-cache.json"));
+    hltb_cache_snapshot *migration_snapshot = hltb_cache_snapshot_open();
+    assert(migration_snapshot);
+    assert(access("cache.json", F_OK) == -1 && errno == ENOENT);
+    assert(!hltb_cache_snapshot_read_state(migration_snapshot, "Legacy source", &out, NULL, NULL));
+    hltb_cache_snapshot_close(migration_snapshot);
+    strcpy(r.game_name, "Migrated sibling");
+    assert(!hltb_cache_write("Migrated sibling", &r));
+    assert(!hltb_cache_read("Legacy source", &out));
+    assert(!hltb_cache_read("Migrated sibling", &out));
+    strcpy(r.game_name, "Resident Evil Requiem");
+    unlink("cache.json");
+    unlink("legacy-cache.json");
     assert(!hltb_cache_write("RESIDENT EVIL requiem", &r));
     assert(!hltb_cache_read("RESIDENT EVIL requiem", &out));
     assert(out.main_seconds == 39800 && out.game_id == 169267);
     assert(out.extra_seconds == 45000 && out.completionist_seconds == 72000);
+    FILE *duplicate = fopen("cache.json", "w");
+    assert(duplicate);
+    fputs("[{\"version\":2,\"title\":\"RESIDENT EVIL requiem\",\"timestamp\":0,"
+          "\"response\":{\"data\":[{\"game_id\":1,\"game_name\":\"Old\",\"comp_main\":1}]}},"
+          "{\"version\":2,\"title\":\"RESIDENT EVIL requiem\",\"timestamp\":FRESH_TIMESTAMP,"
+          "\"response\":{\"data\":[{\"game_id\":169267,"
+          "\"game_name\":\"Resident Evil Requiem\",\"comp_main\":39800,"
+          "\"comp_plus\":45000,\"comp_100\":72000}]}}]",
+          duplicate);
+    fclose(duplicate);
+    duplicate = fopen("cache.json", "r+");
+    assert(duplicate);
+    char duplicate_bytes[1024];
+    size_t duplicate_size = fread(duplicate_bytes, 1, sizeof duplicate_bytes - 1, duplicate);
+    assert(!ferror(duplicate));
+    duplicate_bytes[duplicate_size] = 0;
+    char *timestamp = strstr(duplicate_bytes, "FRESH_TIMESTAMP");
+    assert(timestamp);
+    char timestamp_text[32];
+    snprintf(timestamp_text, sizeof timestamp_text, "%lld",
+             (long long)time(NULL));
+    size_t placeholder_size = strlen("FRESH_TIMESTAMP");
+    size_t timestamp_size = strlen(timestamp_text);
+    assert(timestamp_size <= placeholder_size);
+    memmove(timestamp + timestamp_size, timestamp + placeholder_size,
+            strlen(timestamp + placeholder_size) + 1);
+    memcpy(timestamp, timestamp_text, timestamp_size);
+    assert(!ftruncate(fileno(duplicate), 0));
+    rewind(duplicate);
+    size_t new_size = strlen(duplicate_bytes);
+    assert(fwrite(duplicate_bytes, 1, new_size, duplicate) == new_size);
+    assert(!fflush(duplicate));
+    fclose(duplicate);
+    assert(!hltb_cache_read_state("RESIDENT EVIL requiem", &out, NULL, NULL));
+    assert(out.game_id == r.game_id && out.main_seconds == r.main_seconds);
+    assert(!hltb_cache_write("RESIDENT EVIL requiem", &r));
+    hltb_cache_snapshot *snapshot = hltb_cache_snapshot_open();
+    assert(snapshot);
+    time_t snapshot_expires = 0;
+    int snapshot_refresh = -1;
+    assert(hltb_cache_snapshot_read_state(NULL, "RESIDENT EVIL requiem", &out, NULL,
+                                          &snapshot_refresh) == -1);
+    assert(snapshot_refresh == 0);
+    assert(!hltb_cache_snapshot_read_state(snapshot, "RESIDENT EVIL requiem", &out,
+                                           &snapshot_expires, &snapshot_refresh));
+    assert(snapshot_expires > time(NULL) && snapshot_refresh == 0);
+    assert(!hltb_cache_snapshot_store(snapshot, "Snapshot-only", &r));
+    assert(!hltb_cache_snapshot_read_state(snapshot, "Snapshot-only", &out, NULL, NULL));
+    assert(out.main_seconds == r.main_seconds);
+    assert(hltb_cache_read("Snapshot-only", &out) == -1);
+    hltb_cache_snapshot_close(snapshot);
     /* Keep disk values beyond the old seven-day TTL; expire exactly at 30 days. */
     for (int age = 0; age < 4; age++) {
         FILE *cf = fopen("cache.json", "r");
@@ -312,6 +402,8 @@ int main(void) {
     unlink(path);
     unlink("catalog.bin");
     unlink("empty-catalog.bin");
+    unlink("cache.lock");
+    unlink("legacy-cache.json");
     assert(!chdir("/"));
     rmdir(temp);
     puts("Cache identity, cached values, catalog round-trip and malformed storage checks passed");

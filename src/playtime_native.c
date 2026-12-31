@@ -1674,31 +1674,37 @@ __attribute__((visibility("default"), noreturn)) void *elf_main(void *args) {
                 }
             }
             if (!stat("/user/hltb/cache.json", &st) && st.st_mtime != last_cache_mtime) {
-                last_cache_mtime = st.st_mtime;
-                size_t n = atomic_load_explicit(&game_count, memory_order_acquire);
-                for (size_t k = 0; k < n; k++) {
-                    int cstate = atomic_load_explicit(&cache[k].state, memory_order_acquire);
-                    if (cstate == 1)
-                        continue;
-                    hltb_result r = {0};
-                    time_t exp = 0;
-                    int stale = 0;
-                    char metrics[320];
-                    if (!hltb_cache_read_state(games[k].title, &r, &exp, &stale) &&
-                        !hltb_format_metrics(&r, metrics, sizeof metrics)) {
-                        int changed = cstate != 2;
-                        pthread_mutex_lock(&cache_mutex);
-                        if (strcmp(cache[k].label, metrics)) {
-                            snprintf(cache[k].label, sizeof cache[k].label, "%s", metrics);
-                            changed = 1;
-                        }
-                        pthread_mutex_unlock(&cache_mutex);
-                        atomic_store_explicit(&cache[k].expires, exp, memory_order_release);
-                        if (changed) {
-                            atomic_fetch_add_explicit(&cache[k].revision, 1, memory_order_release);
-                            atomic_store_explicit(&cache[k].state, 2, memory_order_release);
+                hltb_cache_snapshot *snapshot = hltb_cache_snapshot_open();
+                if (snapshot) {
+                    last_cache_mtime = st.st_mtime;
+                    size_t n = atomic_load_explicit(&game_count, memory_order_acquire);
+                    for (size_t k = 0; k < n; k++) {
+                        int cstate = atomic_load_explicit(&cache[k].state, memory_order_acquire);
+                        if (cstate == 1)
+                            continue;
+                        hltb_result r = {0};
+                        time_t exp = 0;
+                        int stale = 0;
+                        char metrics[320];
+                        if (!hltb_cache_snapshot_read_state(snapshot, games[k].title, &r, &exp,
+                                                           &stale) &&
+                            !hltb_format_metrics(&r, metrics, sizeof metrics)) {
+                            int changed = cstate != 2;
+                            pthread_mutex_lock(&cache_mutex);
+                            if (strcmp(cache[k].label, metrics)) {
+                                snprintf(cache[k].label, sizeof cache[k].label, "%s", metrics);
+                                changed = 1;
+                            }
+                            pthread_mutex_unlock(&cache_mutex);
+                            atomic_store_explicit(&cache[k].expires, exp, memory_order_release);
+                            if (changed) {
+                                atomic_fetch_add_explicit(&cache[k].revision, 1,
+                                                          memory_order_release);
+                                atomic_store_explicit(&cache[k].state, 2, memory_order_release);
+                            }
                         }
                     }
+                    hltb_cache_snapshot_close(snapshot);
                 }
             }
         }

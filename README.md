@@ -224,7 +224,8 @@ Current status:
   change.
 - Filled shapes in solid colours have rendered as white on the console, so the
   trophy colours are applied to text.
-- Network requests do not yet set their own timeouts.
+- Network lookups use 15-second DNS, connect, send and receive timeouts, plus a
+  60-second overall deadline checked between blocking HTTP operations.
 
 Use this project at your own risk. Keep backups of important console data and
 do not assume that behavior validated on one firmware applies to another.

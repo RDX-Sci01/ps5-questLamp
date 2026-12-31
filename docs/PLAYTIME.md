@@ -1,11 +1,9 @@
-# Played-time container variant
+# Played-time metrics panel
 
-Branch: `feature/playtime-container`.
-
-The requested behavior is a separate Main Story label in the shell's existing
-played-time container, using the same native component. Played time and the
-game title must remain intact. This variant builds `src/playtime_native.c`;
-`src/shell_native.c` retains the original title annotation implementation.
+The implemented behavior is a separate metrics panel in the shell's native
+scene, using a native PUI Label. Played time and the game title remain intact.
+The renderer is implemented in `src/playtime_native.c` and is embedded in
+`build/shell_native.elf`, which `build/questlamp.elf` injects at runtime.
 
 ## Runtime evidence on firmware 12.20
 
