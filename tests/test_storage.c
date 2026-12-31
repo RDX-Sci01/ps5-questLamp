@@ -142,6 +142,18 @@ int main(void) {
     size_t damaged_n = fread(damaged_bytes, 1, sizeof damaged_bytes, damaged);
     fclose(damaged);
     assert(damaged_n == 7 && !memcmp(damaged_bytes, "{broken", 7));
+    char *oversized = malloc(HLTB_CACHE_BYTES + 1);
+    assert(oversized);
+    memset(oversized, 'x', HLTB_CACHE_BYTES + 1);
+    damaged = fopen("cache.json", "wb");
+    assert(damaged);
+    assert(fwrite(oversized, 1, HLTB_CACHE_BYTES + 1, damaged) == HLTB_CACHE_BYTES + 1);
+    fclose(damaged);
+    free(oversized);
+    assert(hltb_cache_write("Cannot replace oversized cache", &r) == -1);
+    struct stat damaged_stat;
+    assert(!stat("cache.json", &damaged_stat) &&
+           damaged_stat.st_size == HLTB_CACHE_BYTES + 1);
     unlink("cache.json");
     assert(!hltb_cache_write("RESIDENT EVIL requiem", &r));
     assert(!hltb_cache_read("RESIDENT EVIL requiem", &out));
