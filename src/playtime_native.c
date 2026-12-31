@@ -130,6 +130,9 @@ static unsigned selection_generation, pending_generation;
 static int selected_index = -1, selected_by_text;
 static uint32_t startup_anchor;
 static int startup_finished, startup_pill_active;
+static int loading_pill_game_index = -1;
+static int loading_pill_attempted_index = -1;
+static unsigned loading_pill_attempted_generation;
 static uint32_t selected_root_handle, selected_title_handle, selected_title_node_handle;
 static uint32_t selected_origin_handle;
 static uint32_t hub_probe_node, hub_probe_label;
@@ -1160,10 +1163,10 @@ fail:
     t->rendered = -1;
     log_event("sibling annotation construction failed; waiting for native update\n");
 }
-static void render_startup_pill(void *source) {
+static void render_loading_pill(void *source, int game_index) {
     struct tracked *t = &startup_pill;
     t->index = STARTUP_PILL_INDEX;
-    t->panel_width = 248.0f;
+    t->panel_width = 570.0f;
     t->panel_height = 64.0f;
     t->source = retain(source);
     if (!t->source || !capture_anchors(t, source))
@@ -1187,7 +1190,8 @@ static void render_startup_pill(void *source) {
         goto fail;
     t->label_initialized = 1;
     static const float white[4] = {1, 1, 1, 1};
-    void *text = mono_string_new(mono_domain_get(), "QuestLamp loading...");
+    const char *message = game_index >= 0 ? "Loading game info..." : "QuestLamp loading...";
+    void *text = mono_string_new(mono_domain_get(), message);
     uint32_t text_handle = text ? retain(text) : 0;
     int max_lines = 1;
     bool fit = true;
@@ -1200,7 +1204,7 @@ static void render_startup_pill(void *source) {
              call(label_text, label, text_args, NULL);
     if (text_handle)
         release(text_handle);
-    if (!ok || !set_float(set_width, label, 212.0f) ||
+    if (!ok || !set_float(set_width, label, 534.0f) ||
         !set_float(set_height, label, 38.0f) || !set_float(set_x, label, 18.0f) ||
         !set_float(set_y, label, 13.0f))
         goto fail;
@@ -1213,13 +1217,15 @@ static void render_startup_pill(void *source) {
         goto fail;
     t->rendered = 1;
     startup_pill_active = 1;
+    loading_pill_game_index = game_index;
     panels_created++;
-    log_event("startup pill shown\n");
+    log_event("loading pill shown game=%d\n", game_index);
     return;
 fail:
     clear_tracked(t);
     startup_pill_active = 0;
-    log_event("startup pill unavailable\n");
+    loading_pill_game_index = -1;
+    log_event("loading pill unavailable game=%d\n", game_index);
 }
 static void update_startup_pill(unsigned frame) {
     if (startup_anchor && startup_finished) {
@@ -1231,13 +1237,52 @@ static void update_startup_pill(unsigned frame) {
         uint32_t anchor = startup_anchor;
         startup_anchor = 0;
         if (!is_disposed(source))
-            render_startup_pill(source);
+            render_loading_pill(source, -1);
         release(anchor);
     }
     if (startup_pill_active && frame % HLTB_OVERLAY_MAINTENANCE_INTERVAL == 0 &&
         !position_container(&startup_pill)) {
         clear_tracked(&startup_pill);
         startup_pill_active = 0;
+        loading_pill_game_index = -1;
+    }
+}
+static void update_game_loading_pill(void) {
+    if (!active.source || active.index < 0 || (size_t)active.index >= HLTB_CATALOG_MAX) {
+        if (startup_pill_active && loading_pill_game_index >= 0) {
+            clear_tracked(&startup_pill);
+            startup_pill_active = 0;
+            loading_pill_game_index = -1;
+            loading_pill_attempted_index = -1;
+        }
+        return;
+    }
+    int state = atomic_load_explicit(&cache[active.index].state, memory_order_acquire);
+    if (state == 0 || state == 1 || state == 4) {
+        if (loading_pill_attempted_index == active.index &&
+            loading_pill_attempted_generation == active_generation)
+            return;
+        if (startup_pill_active)
+            clear_tracked(&startup_pill);
+        startup_pill_active = 0;
+        loading_pill_game_index = -1;
+        loading_pill_attempted_index = active.index;
+        loading_pill_attempted_generation = active_generation;
+        void *source = mono_gchandle_get_target(active.source);
+        if (source && !is_disposed(source))
+            render_loading_pill(source, active.index);
+        return;
+    }
+    if (startup_pill_active) {
+        clear_tracked(&startup_pill);
+        startup_pill_active = 0;
+        loading_pill_game_index = -1;
+    }
+    loading_pill_attempted_index = -1;
+    if (!startup_finished) {
+        startup_finished = 1;
+        release(startup_anchor);
+        startup_anchor = 0;
     }
 }
 static uint32_t widget_scene_root(void *widget) {
@@ -1386,6 +1431,8 @@ static void update_hook(void *app) {
         clear_tracked(&active);
         clear_tracked(&startup_pill);
         startup_pill_active = 0;
+        loading_pill_game_index = -1;
+        loading_pill_attempted_index = -1;
         release(startup_anchor);
         startup_anchor = 0;
         release(selected_root_handle);
@@ -1464,17 +1511,12 @@ static void update_hook(void *app) {
         }
     }
     update_startup_pill(frame);
+    update_game_loading_pill();
     /* A visible card is stable between changes; keep maintenance responsive
      * while avoiding managed/native widget queries on every UI frame. */
     if (active.source &&
         (active.rendered <= 0 || frame % HLTB_OVERLAY_MAINTENANCE_INTERVAL == 0))
         render(&active);
-    if (active.rendered > 0 && startup_pill_active) {
-        clear_tracked(&startup_pill);
-        startup_pill_active = 0;
-        startup_finished = 1;
-        log_event("startup pill cleared; game card ready\n");
-    }
     if (active.source)
     if (frame % 600 == 0)
         log_event("runtime frame=%u switches=%u panels=%u/%u handles=%u peak=%u coalesced=%u "
