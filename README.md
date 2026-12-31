@@ -134,7 +134,7 @@ make all test
 The main output is:
 
 ```text
-build/hltb.elf
+build/questlamp.elf
 ```
 
 The separate query utility is:
@@ -145,7 +145,7 @@ build/hltb-query.elf
 
 ## Installing and updating
 
-Send `build/hltb.elf` to your payload loader, after your jailbreak and other
+Send `build/questlamp.elf` to your payload loader, after your jailbreak and other
 payloads have loaded. It is a single file; nothing else needs to be copied.
 
 **Restart the console before sending a new build.** The old overlay stays loaded
