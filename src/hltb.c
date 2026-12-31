@@ -6,12 +6,30 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+static size_t dash_punctuation_len(const unsigned char *p) {
+    if (p[0] == 0xe2 && p[1] == 0x80 && p[2] >= 0x90 && p[2] <= 0x95)
+        return 3; /* U+2010 through U+2015 */
+    if (p[0] == 0xe2 && p[1] == 0x88 && p[2] == 0x92)
+        return 3; /* U+2212 minus sign */
+    if (p[0] == 0xef && p[1] == 0xb9 && (p[2] == 0x98 || p[2] == 0xa3))
+        return 3; /* U+FE58 and U+FE63 */
+    if (p[0] == 0xef && p[1] == 0xbc && p[2] == 0x8d)
+        return 3; /* U+FF0D fullwidth hyphen-minus */
+    return 0;
+}
 /* Ignore ASCII punctuation, trademark signs and case, preserving non-ASCII
- * title bytes. Do not strip edition names or numerals: those identify games. */
+ * title bytes except dash punctuation. Do not strip edition names or numerals:
+ * those identify games. */
 void hltb_normalize(const char *s, char *out, size_t cap) {
     size_t n = 0;
     const unsigned char *p = (const unsigned char *)s;
     while (*p && n + 1 < cap) {
+        size_t dash_len = dash_punctuation_len(p);
+        if (dash_len) {
+            p += dash_len;
+            continue;
+        }
         if (p[0] == 0xc2 && (p[1] == 0xae || p[1] == 0xa9)) {
             p += 2;
             continue;
@@ -106,15 +124,26 @@ char *hltb_search_body(const char *title) {
             p += 3;
             continue;
         }
+        size_t dash_len = dash_punctuation_len(p);
+        if (dash_len) {
+            copy[copied++] = ' ';
+            p += dash_len;
+            continue;
+        }
         /* HLTB finds nothing for words with punctuation attached ("-Kimetsu",
-         * "Yaiba-"), so ASCII punctuation separates words; apostrophes stay. */
+         * "Yaiba-"), so punctuation separates words; apostrophes stay. */
         copy[copied++] = *p < 128 && ispunct(*p) && *p != '\'' ? ' ' : (char)*p;
         p++;
     }
     copy[copied] = 0;
     char *state = NULL;
-    for (char *t = strtok_r(copy, " \t\r\n", &state); t; t = strtok_r(NULL, " \t\r\n", &state))
+    for (char *t = strtok_r(copy, " \t\r\n", &state); t; t = strtok_r(NULL, " \t\r\n", &state)) {
+        /* Search terms are conjunctive; standalone articles can hide a valid
+         * listing even though the parsed result is still checked by full title. */
+        if (!strcasecmp(t, "a") || !strcasecmp(t, "an") || !strcasecmp(t, "the"))
+            continue;
         cJSON_AddItemToArray(terms, cJSON_CreateString(t));
+    }
     char *body = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return body;

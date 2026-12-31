@@ -179,10 +179,12 @@ int main(void) {
     /* A catalog miss triggers one append-only rescan, at most every 30 s. */
     strcpy(games[0].id,"PPSA00001"); strcpy(games[1].id,"PPSA00002");
     FILE *mine=fopen("build/hltb-my-stats.txt","w"); assert(mine);
-    fputs("@PPSA00001\nYou: 4h 20m\n@PPSA00002\nYou: 0h 37m | 2 sessions\n",mine); fclose(mine);
+    fputs("@PPSA00001\nYou: 4h 20m\n@PPSA00002\nYou: 0h 37m | 2 sessions\n"
+          "@PPSA38500\nYou: 2h 15m\n",mine); fclose(mine);
     mine=fopen("build/hltb-my-trophy.txt","w"); assert(mine);
     fputs("@PPSA00001\nTrophies 6/58\nPlat 0 · Gold 0 · Silver 0 · Bronze 6\n"
-          "@PPSA00002\nTrophies 80/80\nPlat 1 · Gold 9 · Silver 20 · Bronze 50\n",mine); fclose(mine);
+          "@PPSA00002\nTrophies 80/80\nPlat 1 · Gold 9 · Silver 20 · Bronze 50\n"
+          "@PPSA38500\nTrophies 6/58\nPlat 0 · Gold 0 · Silver 0 · Bronze 6\n",mine); fclose(mine);
     struct card_data c;
     assert(parse_card("Main Story: 12h 40m\nMain + Extra: 45m\nCompletionist: N/A\nYou: 4h 05m\n"
                       "Trophies 6/58\nPlat 1 · Gold 2 · Silver 0 · Bronze 3",&c));
@@ -379,6 +381,9 @@ int main(void) {
         atomic_store(&cache[i].revision, 1);
         strcpy(cache[i].label, "Main Story: 53h 53m\nMain + Extra: 70h 00m\nCompletionist: 100h 00m");
     }
+    strcpy(games[2].title, "Samson - A Tyndalston Story");
+    cache_unavailable(2, 1234);
+    assert(atomic_load(&cache[2].state) == 3 && atomic_load(&cache[2].retry_after) == 1234);
     struct widget img_src = {.text = "{\"uri\":\"/user/catalog_downloader/conceptmeta/10000730/logo_17.png?ts=1\"}"};
     struct widget logo_img = {.parent = &react_root, .is_image = true, .source_obj = &img_src, .visible = true, .opacity = 1};
     common.first_child = &react_root;
@@ -394,7 +399,13 @@ int main(void) {
     text_hook(sub_node, &sub_label);
     for (int j = 0; j < 14; j++) update_hook(NULL);
     assert(selected_index == 2 && !selected_by_text && active.source && active.rendered == 1);
+    /* An unmatched hyphenated HLTB title still shows the card and local details. */
+    assert(atomic_load(&cache[2].state) == 3 &&
+           !strcmp(cache[2].label,
+                   "Main Story: N/A\nMain + Extra: N/A\nCompletionist: N/A"));
+    assert(active.part_count == 20);
     panel = mono_gchandle_get_target(active.container);
+    assert(panel->h > 319.1f && panel->h < 319.3f);
     assert(panel->parent == &viewport && panel->x > 1000 && panel->y == 120);
     /* Switching from a text-matched game to a logo game in the same scene switches cleanly,
      * and hidden old ReactImageBox siblings are skipped in favor of visible ones. */
