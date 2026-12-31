@@ -245,11 +245,30 @@ int main(void) {
     fail_method=SUPER_SCENE;
     assert(!screen_host(scenes));
     assert(!fail_method && !live_handles && !handle_count);
+    unsigned startup_objects = object_count;
+    text_hook(node,&source);
+    update_hook(NULL);
+    assert(startup_pill.rendered==1 && startup_pill.index==STARTUP_PILL_INDEX);
+    assert(object_count==startup_objects+2 && common.child);
+    assert(((struct widget *)mono_gchandle_get_target(startup_pill.annotation))->text &&
+           !strcmp(((struct widget *)mono_gchandle_get_target(startup_pill.annotation))->text,
+                   "QuestLamp loading..."));
+    struct widget *pill=mono_gchandle_get_target(startup_pill.container);
+    assert(pill->w==248.0f && pill->x==1568.0f && pill->y==120.0f && pill->visible);
+    atomic_store(&cache[0].state,1); /* Selected game data is still loading. */
+    title.text="Game A";
+    text_hook(title_node,&title); text_hook(node,&source); update_hook(NULL);
+    assert(selected_index==0 && active.source && active.rendered==0 && startup_pill_active);
+    atomic_store(&cache[0].state,2);
+    update_hook(NULL);
+    assert(active.rendered==1 && !startup_pill_active && startup_finished);
     for (unsigned i=0;i<2000;i++) {
         title.text=games[i%2].title;
         text_hook(title_node,&title); text_hook(node,&source);
         for(int j=0;j<50;j++) text_hook(node,&source);
         update_hook(NULL);
+        if (i==0)
+            assert(!startup_pill.rendered && startup_finished);
         assert(active.source && active.index==(int)(i%2) && active.rendered==1);
         assert(handle_count==live_handles && active.part_count==20);
         unsigned made=panels_created;
@@ -259,8 +278,8 @@ int main(void) {
         assert(active.panel_height > 319.1f && active.panel_height < 319.3f); /* Identical refresh retains the resized panel. */
         if(i%100==0) { pthread_t t; assert(!pthread_create(&t,NULL,foreign,NULL)); pthread_join(t,NULL); }
     }
-    assert(panels_created==2000 && panels_removed==1999 && events_coalesced==100000);
-    assert(peak_handles<128 && object_count==2000u*21u);
+    assert(panels_created==2001 && panels_removed==2000 && events_coalesced==100000);
+    assert(peak_handles<128 && object_count==2000u*21u+2);
     /* A new title with no played-time event must immediately release the old tree. */
     title.text="Game A"; text_hook(title_node,&title); update_hook(NULL);
     assert(!active.source && live_handles==3);
