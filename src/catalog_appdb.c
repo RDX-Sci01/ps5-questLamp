@@ -12,7 +12,12 @@ static uint32_t be32(const unsigned char *b) {
     return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
 }
 static int is_game_id(const char *s, size_t len) {
-    return len == 9 && (!memcmp(s, "PPSA", 4) || !memcmp(s, "CUSA", 4));
+    if (len != 9 || (memcmp(s, "PPSA", 4) && memcmp(s, "CUSA", 4)))
+        return 0;
+    for (size_t i = 4; i < 9; i++)
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+    return 1;
 }
 
 static unsigned char *read_db(const char *path, size_t *size) {

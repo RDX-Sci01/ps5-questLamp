@@ -2,13 +2,16 @@
 // File formats and approach from gowithme-club/ps5-playtime-tracker (MIT, see LICENSE.gowithme).
 #include "data.hpp"
 #include "sqlite3.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <limits>
 #include <map>
 #include <string>
+#include <sys/types.h>
 
 #ifndef QL_ROOT
 #define QL_ROOT ""
@@ -17,8 +20,16 @@
 static std::string slurp(const std::string& p) {
     std::string out;
     if (FILE* f = std::fopen(p.c_str(), "rb")) {
-        char b[16384]; size_t n;
-        while ((n = std::fread(b, 1, sizeof b, f)) > 0 && out.size() < (16u << 20)) out.append(b, n);
+        constexpr size_t max_size = 16u << 20;
+        char b[16384];
+        while (out.size() < max_size) {
+            size_t want = std::min(sizeof b, max_size - out.size());
+            size_t n = std::fread(b, 1, want, f);
+            out.append(b, n);
+            if (n < want) break;
+        }
+        const bool too_large = out.size() == max_size && std::fgetc(f) != EOF;
+        if (too_large || std::ferror(f)) out.clear();
         std::fclose(f);
     }
     return out;
@@ -41,6 +52,30 @@ static std::string esc(const std::string& in) {
     return o;
 }
 
+static bool valid_game_id(const char* id) {
+    if (!id || std::strlen(id) != 9 ||
+        (std::strncmp(id, "PPSA", 4) && std::strncmp(id, "CUSA", 4)))
+        return false;
+    for (size_t i = 4; i < 9; ++i)
+        if (id[i] < '0' || id[i] > '9')
+            return false;
+    return true;
+}
+
+static bool valid_iconinfo_table(const char* name) {
+    static const char prefix[] = "tbl_iconinfo_";
+    if (!name || std::strncmp(name, prefix, sizeof prefix - 1))
+        return false;
+    const char* suffix = name + sizeof prefix - 1;
+    if (!*suffix)
+        return false;
+    for (const char* p = suffix; *p; ++p)
+        if ((*p < '0' || *p > '9') && (*p < 'A' || *p > 'Z') &&
+            (*p < 'a' || *p > 'z') && *p != '_')
+            return false;
+    return true;
+}
+
 // Named file inside a TROPHY.UCP archive, read by offset so large archives work.
 // Whitespace outside strings is removed to make the simple searches reliable.
 static std::string member(const std::string& path, const char* name) {
@@ -53,6 +88,7 @@ static std::string member(const std::string& path, const char* name) {
         size_t e = 0x60 + i * 0x40;
         if (std::strncmp(head.data() + e, name, 0x20)) continue;
         uint64_t off = be(head, e + 0x20, 8), len = be(head, e + 0x28, 8);
+        if (off > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) break;
         std::string raw(len < (8u << 20) ? len : 0, '\0');
         if (raw.empty() || fseeko(f, off, SEEK_SET) || std::fread(&raw[0], 1, raw.size(), f) != raw.size()) break;
         bool in = false;
@@ -82,31 +118,30 @@ static std::string value(const std::string& json, const char* key, size_t from =
 
 // Game name: app.db first, then the game's own param.json, then appinfo.db.
 static std::string title(const std::string& id) {
+    if (!valid_game_id(id.c_str())) return id;
     if (names.count(id) && !names[id].empty()) return names[id];
     std::string found;
-    if (id.find_first_of("/.'") == std::string::npos) {
-        for (const char* dir : {"/user/appmeta/", "/user/appmeta/external/", "/user/app/"}) {
-            std::string p = std::string(QL_ROOT) + dir + id + (std::strcmp(dir, "/user/app/") ? "/param.json" : "/sce_sys/param.json");
-            std::string j = slurp(p);
-            size_t a = j.find("\"titleName\"");
-            if (a == std::string::npos) continue;
-            a = j.find('"', j.find(':', a));
-            for (size_t k = a + 1; a != std::string::npos && k < j.size() && j[k] != '"'; ++k) found += j[k];
-            if (!found.empty()) break;
+    for (const char* dir : {"/user/appmeta/", "/user/appmeta/external/", "/user/app/"}) {
+        std::string p = std::string(QL_ROOT) + dir + id + (std::strcmp(dir, "/user/app/") ? "/param.json" : "/sce_sys/param.json");
+        std::string j = slurp(p);
+        size_t a = j.find("\"titleName\"");
+        if (a == std::string::npos) continue;
+        a = j.find('"', j.find(':', a));
+        for (size_t k = a + 1; a != std::string::npos && k < j.size() && j[k] != '"'; ++k) found += j[k];
+        if (!found.empty()) break;
+    }
+    if (found.empty()) {
+        sqlite3* db = nullptr;
+        sqlite3_stmt* q = nullptr;
+        if (sqlite3_open_v2("file:" QL_ROOT "/system_data/priv/mms/appinfo.db?immutable=1", &db,
+                            SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) == SQLITE_OK &&
+            sqlite3_prepare_v2(db, "SELECT val FROM tbl_appinfo WHERE titleId=? AND key='TITLE'", -1, &q, nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(q, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(q) == SQLITE_ROW && sqlite3_column_text(q, 0))
+                found = reinterpret_cast<const char*>(sqlite3_column_text(q, 0));
         }
-        if (found.empty()) {
-            sqlite3* db = nullptr;
-            sqlite3_stmt* q = nullptr;
-            if (sqlite3_open_v2("file:" QL_ROOT "/system_data/priv/mms/appinfo.db?immutable=1", &db,
-                                SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) == SQLITE_OK &&
-                sqlite3_prepare_v2(db, "SELECT val FROM tbl_appinfo WHERE titleId=? AND key='TITLE'", -1, &q, nullptr) == SQLITE_OK) {
-                sqlite3_bind_text(q, 1, id.c_str(), -1, SQLITE_TRANSIENT);
-                if (sqlite3_step(q) == SQLITE_ROW && sqlite3_column_text(q, 0))
-                    found = reinterpret_cast<const char*>(sqlite3_column_text(q, 0));
-            }
-            sqlite3_finalize(q);
-            sqlite3_close(db);
-        }
+        sqlite3_finalize(q);
+        sqlite3_close(db);
     }
     return names[id] = found.empty() ? id : found;
 }
@@ -137,7 +172,7 @@ static bool journal(Summary& s, LogFn log) {
             const char* from = reinterpret_cast<const char*>(sqlite3_column_text(q, 2));
             const char* to = reinterpret_cast<const char*>(sqlite3_column_text(q, 3));
             long long sec = sqlite3_column_int64(q, 1);
-            if (!id) continue;
+            if (!valid_game_id(id)) continue;
             if (counters.count(id) && counters[id] > sec) sec = counters[id];
             if (sec < 60) continue;
             std::string day = std::string(from ? from : "").substr(0, 10);
@@ -172,16 +207,24 @@ static void playtime(Summary& s, LogFn log) {
     if (sqlite3_open(":memory:", &db) == SQLITE_OK &&
         sqlite3_deserialize(db, "main", reinterpret_cast<unsigned char*>(&img[0]), img.size(), img.size(),
                             SQLITE_DESERIALIZE_READONLY) == SQLITE_OK &&
-        sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE name LIKE 'tbl_iconinfo_%'", -1, &t, nullptr) == SQLITE_OK) {
+        sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE substr(name,1,13)='tbl_iconinfo_'", -1, &t, nullptr) == SQLITE_OK) {
         while (sqlite3_step(t) == SQLITE_ROW) {
+            const char* table = reinterpret_cast<const char*>(sqlite3_column_text(t, 0));
+            if (!valid_iconinfo_table(table))
+                continue;
             char sql[256];
-            std::snprintf(sql, sizeof sql, "SELECT titleId, titleName, playedTimeOnConsole FROM \"%s\" "
-                          "", reinterpret_cast<const char*>(sqlite3_column_text(t, 0)));
-            if (sqlite3_prepare_v2(db, sql, -1, &q, nullptr) != SQLITE_OK) continue;
+            int sql_len = std::snprintf(sql, sizeof sql, "SELECT titleId, titleName, playedTimeOnConsole FROM \"%s\"", table);
+            if (sql_len < 0 || static_cast<size_t>(sql_len) >= sizeof sql ||
+                sqlite3_prepare_v2(db, sql, -1, &q, nullptr) != SQLITE_OK) {
+                sqlite3_finalize(q);
+                q = nullptr;
+                continue;
+            }
             while (sqlite3_step(q) == SQLITE_ROW) {
                 const unsigned char* id = sqlite3_column_text(q, 0);
                 const unsigned char* name = sqlite3_column_text(q, 1);
                 long long sec = sqlite3_column_int64(q, 2);
+                if (!valid_game_id(reinterpret_cast<const char*>(id))) continue;
                 if (id && name) names[(const char*)id] = (const char*)name;
                 if (sec <= 0) continue;
                 if (id && sec > counters[(const char*)id]) counters[(const char*)id] = sec;
@@ -194,13 +237,16 @@ static void playtime(Summary& s, LogFn log) {
                 log("console playtime: %s \"%s\" %llds", id ? (const char*)id : "?", name ? (const char*)name : "?", sec);
             }
             sqlite3_finalize(q);
+            q = nullptr;
         }
         sqlite3_stmt* c = nullptr;
         if (sqlite3_prepare_v2(db, "SELECT titleId, MAX(titleName) FROM tbl_contentinfo GROUP BY titleId", -1, &c, nullptr) == SQLITE_OK)
             while (sqlite3_step(c) == SQLITE_ROW) {
                 const unsigned char* id = sqlite3_column_text(c, 0);
                 const unsigned char* name = sqlite3_column_text(c, 1);
-                if (id && name && names[(const char*)id].empty()) names[(const char*)id] = (const char*)name;
+                if (id && name && valid_game_id(reinterpret_cast<const char*>(id)) &&
+                    names[(const char*)id].empty())
+                    names[(const char*)id] = (const char*)name;
             }
         sqlite3_finalize(c);
     } else log("app.db: %s", sqlite3_errmsg(db));
@@ -230,9 +276,14 @@ static void trophies(Summary& s, const std::string& path, const std::string& set
         size_t e = 0x30 + b * 0x20;
         uint64_t size = be(d, e + 4, 4), count = be(d, e + 12, 4), base = be(d, e + 16, 8);
         if (be(d, e, 4) != 0x800 || size < 0x20 || count > 1000) continue;
+        if (base > d.size() || size > std::numeric_limits<size_t>::max() - 0x10) continue;
+        const size_t stride = static_cast<size_t>(size) + 0x10;
+        const size_t start = static_cast<size_t>(base);
         unsigned got = 0;
         for (uint64_t i = 0; i < count; ++i) {
-            size_t r = base + i * (0x10 + size);
+            if (i > (std::numeric_limits<size_t>::max() - start) / stride) break;
+            size_t r = start + static_cast<size_t>(i) * stride;
+            if (r > d.size() || stride > d.size() - r) break;
             if (be(d, r, 4) != 0x800) continue;
             const char kind = grade(conf, be(d, r + 0x10, 4));
             // PSN weights: bronze 15, silver 30, gold 90; platinum does not count.

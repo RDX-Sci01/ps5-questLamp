@@ -70,23 +70,36 @@ static int watcher_active(pid_t self, pid_t shellui_pid) {
 
 static long mono_now_ms(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (clock_gettime(CLOCK_MONOTONIC, &ts))
+        return -1;
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 static long wall_now_ms(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    if (clock_gettime(CLOCK_REALTIME, &ts))
+        return -1;
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
 static struct hltb_rest rest;
 static long mono_prev, wall_prev;
 static int woke_pending;
+static int clocks_unavailable;
 
 /* Call at least once between any two blocking operations. Returns 1 while work
  * should pause for Rest Mode, and latches woke_pending after a wake. */
 static int rest_tick(void) {
     long mono = mono_now_ms(), wall = wall_now_ms();
+    if (mono < 0 || wall < 0) {
+        if (!clocks_unavailable)
+            wlog_printf("rest: clock unavailable; pausing background work\n");
+        clocks_unavailable = 1;
+        return 1;
+    }
+    if (clocks_unavailable) {
+        wlog_printf("rest: clock recovered\n");
+        clocks_unavailable = 0;
+    }
     int woke = hltb_resume_gap(mono_prev, mono, wall_prev, wall);
     if (woke) {
         wlog_printf("rest: woke, gap wall=%ldms mono=%ldms\n", wall - wall_prev, mono - mono_prev);
@@ -228,6 +241,7 @@ void hltb_watcher_run(pid_t shellui_pid) {
     time_t last_periodic = time(NULL);
     mono_prev = wall_prev = 0;
     woke_pending = 0;
+    clocks_unavailable = 0;
     (void)rest_tick();
     char why[400] = {0};
     int mine = hltb_mystats_export(why, sizeof why);

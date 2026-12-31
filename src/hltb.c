@@ -22,6 +22,12 @@ static size_t dash_punctuation_len(const unsigned char *p) {
  * title bytes except dash punctuation. Do not strip edition names or numerals:
  * those identify games. */
 void hltb_normalize(const char *s, char *out, size_t cap) {
+    if (!out || !cap)
+        return;
+    if (!s) {
+        out[0] = 0;
+        return;
+    }
     size_t n = 0;
     const unsigned char *p = (const unsigned char *)s;
     while (*p && n + 1 < cap) {
@@ -52,7 +58,7 @@ static unsigned optional_seconds(cJSON *item, const char *field) {
                : 0;
 }
 int hltb_parse_result(const char *json, const char *title, hltb_result *out) {
-    if (!json || !title || !out || !*title || strlen(title) > 500)
+    if (!json || !title || !out || !*title || strnlen(title, 501) > 500)
         return -1;
     cJSON *root = cJSON_Parse(json);
     if (!root)
@@ -98,7 +104,7 @@ int hltb_parse_result(const char *json, const char *title, hltb_result *out) {
     return status;
 }
 char *hltb_search_body(const char *title) {
-    if (!title || !*title || strlen(title) > 500)
+    if (!title || !*title || strnlen(title, 501) > 500)
         return NULL;
     const char *template =
         "{\"searchType\":\"games\",\"searchPage\":1,\"size\":20,\"searchOptions\":{\"games\":{"
@@ -112,6 +118,10 @@ char *hltb_search_body(const char *title) {
     if (!root)
         return NULL;
     cJSON *terms = cJSON_AddArrayToObject(root, "searchTerms");
+    if (!terms) {
+        cJSON_Delete(root);
+        return NULL;
+    }
     char copy[512];
     size_t copied = 0;
     const unsigned char *p = (const unsigned char *)title;
@@ -142,16 +152,21 @@ char *hltb_search_body(const char *title) {
          * listing even though the parsed result is still checked by full title. */
         if (!strcasecmp(t, "a") || !strcasecmp(t, "an") || !strcasecmp(t, "the"))
             continue;
-        cJSON_AddItemToArray(terms, cJSON_CreateString(t));
+        cJSON *term = cJSON_CreateString(t);
+        if (!term) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+        cJSON_AddItemToArray(terms, term);
     }
     char *body = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return body;
 }
 int hltb_format_time(unsigned seconds, char *out, size_t size) {
-    if (!seconds)
+    if (!seconds || !out || !size)
         return -1;
-    unsigned mins = (seconds + 30) / 60;
+    unsigned mins = seconds / 60 + (seconds % 60 >= 30);
     int n;
     if (mins >= 60)
         n = snprintf(out, size, "Main Story: %uh %02um", mins / 60, mins % 60);
@@ -171,7 +186,7 @@ int hltb_format_metrics(const hltb_result *r, char *out, size_t size) {
         if (!values[i])
             snprintf(duration, sizeof duration, "N/A");
         else {
-            unsigned minutes = (values[i] + 30) / 60;
+            unsigned minutes = values[i] / 60 + (values[i] % 60 >= 30);
             if (minutes >= 60)
                 snprintf(duration, sizeof duration, "%uh %02um", minutes / 60, minutes % 60);
             else

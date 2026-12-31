@@ -51,7 +51,7 @@ static cJSON *load(void) {
     }
 #endif
     if (!f)
-        return cJSON_CreateArray();
+        return errno == ENOENT ? cJSON_CreateArray() : NULL;
     char *bytes = malloc(HLTB_CACHE_BYTES + 1);
     if (!bytes) {
         fclose(f);
@@ -62,7 +62,7 @@ static cJSON *load(void) {
     fclose(f);
     if (extra != EOF || failed) {
         free(bytes);
-        return cJSON_CreateArray();
+        return NULL;
     }
     bytes[n] = 0;
     cJSON *j = cJSON_Parse(bytes);
@@ -73,7 +73,7 @@ static cJSON *load(void) {
     free(bytes);
     if (!cJSON_IsArray(j)) {
         cJSON_Delete(j);
-        return cJSON_CreateArray();
+        return NULL;
     }
     return j;
 }
@@ -123,12 +123,20 @@ int hltb_cache_read_state(const char *title, hltb_result *out, time_t *expires,
 }
 static int lock_cache(void) {
 #ifdef HLTB_CACHE_DEFAULT_PATH
-    if (!mkdir("/user/hltb", 0755) || errno == EEXIST) {
-        int fd = open("/user/hltb/.lock", O_CREAT | O_RDWR, 0644);
-        if (fd >= 0)
-            (void)flock(fd, LOCK_EX);
-        return fd;
+    if (mkdir("/user/hltb", 0755) && errno != EEXIST)
+        return -1;
+    int fd = open("/user/hltb/.lock", O_CREAT | O_RDWR, 0600);
+    if (fd < 0)
+        return -1;
+    while (flock(fd, LOCK_EX)) {
+        if (errno == EINTR)
+            continue;
+        int err = errno;
+        close(fd);
+        errno = err;
+        return -1;
     }
+    return fd;
 #endif
     return -1;
 }
@@ -143,9 +151,18 @@ static void unlock_cache(int fd) {
 #endif
 }
 int hltb_cache_write(const char *title, const hltb_result *r) {
-    if (!title || strlen(title) > 500 || !r || !r->main_seconds)
+    if (!title || !*title || strnlen(title, 501) > 500 || !r || !r->main_seconds ||
+        r->game_id <= 0 ||
+        !memchr(r->game_name, 0, sizeof r->game_name) ||
+        !*r->game_name ||
+        r->main_seconds > 315360000 || r->extra_seconds > 315360000 ||
+        r->completionist_seconds > 315360000)
         return -1;
     int lock_fd = lock_cache(), rc = -1;
+#ifdef HLTB_CACHE_DEFAULT_PATH
+    if (lock_fd < 0)
+        return -1;
+#endif
     cJSON *j = load();
     if (!j)
         goto out;
@@ -155,17 +172,25 @@ int hltb_cache_write(const char *title, const hltb_result *r) {
             cJSON_DeleteItemFromArray(j, i);
     }
     cJSON *row = cJSON_CreateObject();
-    cJSON_AddNumberToObject(row, "version", 2);
-    cJSON_AddStringToObject(row, "title", title);
-    cJSON_AddNumberToObject(row, "timestamp", (double)time(NULL));
-    cJSON *response = cJSON_AddObjectToObject(row, "response"),
-          *data = cJSON_AddArrayToObject(response, "data"), *game = cJSON_CreateObject();
+    if (!row || !cJSON_AddNumberToObject(row, "version", 2) ||
+        !cJSON_AddStringToObject(row, "title", title) ||
+        !cJSON_AddNumberToObject(row, "timestamp", (double)time(NULL))) {
+        cJSON_Delete(row);
+        goto failed;
+    }
+    cJSON *response = cJSON_AddObjectToObject(row, "response");
+    cJSON *data = response ? cJSON_AddArrayToObject(response, "data") : NULL;
+    cJSON *game = cJSON_CreateObject();
+    if (!data || !game || !cJSON_AddNumberToObject(game, "game_id", r->game_id) ||
+        !cJSON_AddStringToObject(game, "game_name", r->game_name) ||
+        !cJSON_AddNumberToObject(game, "comp_main", r->main_seconds) ||
+        !cJSON_AddNumberToObject(game, "comp_plus", r->extra_seconds) ||
+        !cJSON_AddNumberToObject(game, "comp_100", r->completionist_seconds)) {
+        cJSON_Delete(game);
+        cJSON_Delete(row);
+        goto failed;
+    }
     cJSON_AddItemToArray(data, game);
-    cJSON_AddNumberToObject(game, "game_id", r->game_id);
-    cJSON_AddStringToObject(game, "game_name", r->game_name);
-    cJSON_AddNumberToObject(game, "comp_main", r->main_seconds);
-    cJSON_AddNumberToObject(game, "comp_plus", r->extra_seconds);
-    cJSON_AddNumberToObject(game, "comp_100", r->completionist_seconds);
     cJSON_AddItemToArray(j, row);
     /* Remove expired records only; keep every valid record for its full TTL. */
     time_t now = time(NULL);
@@ -181,6 +206,9 @@ int hltb_cache_write(const char *title, const hltb_result *r) {
     if (bytes && strlen(bytes) <= HLTB_CACHE_BYTES && count <= HLTB_CACHE_ENTRIES)
         rc = save_bytes(bytes);
     free(bytes);
+    goto out;
+failed:
+    cJSON_Delete(j);
 out:
     unlock_cache(lock_fd);
     return rc;
