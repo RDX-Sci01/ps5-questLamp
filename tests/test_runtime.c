@@ -392,8 +392,8 @@ int main(void) {
         strcpy(cache[i].label, "Main Story: 53h 53m\nMain + Extra: 70h 00m\nCompletionist: 100h 00m");
     }
     strcpy(games[2].title, "Samson - A Tyndalston Story");
-    cache_unavailable(2, 1234);
-    assert(atomic_load(&cache[2].state) == 3 && atomic_load(&cache[2].retry_after) == 1234);
+    cache_pending(2);
+    assert(atomic_load(&cache[2].state) == 4);
     struct widget img_src = {.text = "{\"uri\":\"/user/catalog_downloader/conceptmeta/10000730/logo_17.png?ts=1\"}"};
     struct widget logo_img = {.parent = &react_root, .is_image = true, .source_obj = &img_src, .visible = true, .opacity = 1};
     common.first_child = &react_root;
@@ -410,13 +410,15 @@ int main(void) {
     for (int j = 0; j < 14; j++) update_hook(NULL);
     assert(selected_index == 2 && !selected_by_text && active.source && active.rendered == 1);
     /* An unmatched hyphenated HLTB title still shows the card and local details. */
-    assert(atomic_load(&cache[2].state) == 3 &&
+    assert(atomic_load(&cache[2].state) == 4 &&
            !strcmp(cache[2].label,
                    "Main Story: N/A\nMain + Extra: N/A\nCompletionist: N/A"));
     assert(active.part_count == 20);
     panel = mono_gchandle_get_target(active.container);
     assert(panel->h > 319.1f && panel->h < 319.3f);
     assert(panel->parent == &viewport && panel->x > 1000 && panel->y == 120);
+    cache_unavailable(2, 1234);
+    assert(atomic_load(&cache[2].state) == 3 && atomic_load(&cache[2].retry_after) == 1234);
     /* Switching from a text-matched game to a logo game in the same scene switches cleanly,
      * and hidden old ReactImageBox siblings are skipped in favor of visible ones. */
     title.text = games[0].title;
