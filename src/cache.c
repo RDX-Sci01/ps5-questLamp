@@ -22,6 +22,9 @@ struct hltb_cache_snapshot {
 #define HLTB_CACHE_PATH "/user/hltb/cache.json"
 #define HLTB_CACHE_DEFAULT_PATH
 #endif
+#ifdef HLTB_CACHE_DEFAULT_PATH
+#define HLTB_CACHE_LEGACY_PATH "/system_tmp/hltb-cache.json"
+#endif
 #if defined(HLTB_CACHE_DEFAULT_PATH) || defined(HLTB_CACHE_LOCK_PATH)
 #include <fcntl.h>
 #include <sys/file.h>
@@ -53,12 +56,12 @@ static int save_bytes(const char *bytes) {
     }
     return rc;
 }
-static cJSON *load(void) {
+static cJSON *load(int persist_migration) {
     FILE *f = fopen(HLTB_CACHE_PATH, "rb");
-#ifdef HLTB_CACHE_DEFAULT_PATH
+#ifdef HLTB_CACHE_LEGACY_PATH
     int migrate = 0;
     if (!f && errno == ENOENT) {
-        f = fopen("/system_tmp/hltb-cache.json", "rb");
+        f = fopen(HLTB_CACHE_LEGACY_PATH, "rb");
         migrate = f != NULL;
     }
 #endif
@@ -78,8 +81,8 @@ static cJSON *load(void) {
     }
     bytes[n] = 0;
     cJSON *j = cJSON_Parse(bytes);
-#ifdef HLTB_CACHE_DEFAULT_PATH
-    if (migrate && cJSON_IsArray(j))
+#ifdef HLTB_CACHE_LEGACY_PATH
+    if (persist_migration && migrate && cJSON_IsArray(j))
         (void)save_bytes(bytes);
 #endif
     free(bytes);
@@ -99,7 +102,7 @@ hltb_cache_snapshot *hltb_cache_snapshot_open(void) {
     hltb_cache_snapshot *snapshot = calloc(1, sizeof *snapshot);
     if (!snapshot)
         return NULL;
-    snapshot->rows = load();
+    snapshot->rows = load(0);
     if (!snapshot->rows) {
         free(snapshot);
         return NULL;
@@ -263,7 +266,7 @@ int hltb_cache_write(const char *title, const hltb_result *r) {
     int lock_fd = lock_cache(), rc = -1;
     if (lock_fd < 0)
         return -1;
-    cJSON *j = load();
+    cJSON *j = load(1);
     if (!j)
         goto out;
     for (int i = cJSON_GetArraySize(j) - 1; i >= 0; i--) {

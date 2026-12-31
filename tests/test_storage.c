@@ -155,6 +155,21 @@ int main(void) {
     assert(!stat("cache.json", &damaged_stat) &&
            damaged_stat.st_size == HLTB_CACHE_BYTES + 1);
     unlink("cache.json");
+    strcpy(r.game_name, "Legacy source");
+    assert(!hltb_cache_write("Legacy source", &r));
+    assert(!rename("cache.json", "legacy-cache.json"));
+    hltb_cache_snapshot *migration_snapshot = hltb_cache_snapshot_open();
+    assert(migration_snapshot);
+    assert(access("cache.json", F_OK) == -1 && errno == ENOENT);
+    assert(!hltb_cache_snapshot_read_state(migration_snapshot, "Legacy source", &out, NULL, NULL));
+    hltb_cache_snapshot_close(migration_snapshot);
+    strcpy(r.game_name, "Migrated sibling");
+    assert(!hltb_cache_write("Migrated sibling", &r));
+    assert(!hltb_cache_read("Legacy source", &out));
+    assert(!hltb_cache_read("Migrated sibling", &out));
+    strcpy(r.game_name, "Resident Evil Requiem");
+    unlink("cache.json");
+    unlink("legacy-cache.json");
     assert(!hltb_cache_write("RESIDENT EVIL requiem", &r));
     assert(!hltb_cache_read("RESIDENT EVIL requiem", &out));
     assert(out.main_seconds == 39800 && out.game_id == 169267);
@@ -388,6 +403,7 @@ int main(void) {
     unlink("catalog.bin");
     unlink("empty-catalog.bin");
     unlink("cache.lock");
+    unlink("legacy-cache.json");
     assert(!chdir("/"));
     rmdir(temp);
     puts("Cache identity, cached values, catalog round-trip and malformed storage checks passed");
