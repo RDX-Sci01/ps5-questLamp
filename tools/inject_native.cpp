@@ -35,12 +35,16 @@ void hltb_watcher_run(pid_t shellui_pid);
 #include "shell_native_blob.h"
 #endif
 #ifdef HLTB_NATIVE_SUPERVISOR
-#define HLTB_SHELLUI_SETTLE_SECS 15
 /* A freshly restarted ShellUI can take a while to produce its hook requests. */
 #define HLTB_REQUEST_POLLS 300
 static long monotonic_ms() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+static long wall_clock_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 #else
@@ -527,9 +531,22 @@ static int run_shellui_supervisor() {
              * its UI assemblies are ready. Only one attempt is made per PID, so
              * wait for it to settle first. */
             if (active_pid) {
-                sleep(HLTB_SHELLUI_SETTLE_SECS);
-                if (find_shellui_pid() != current_pid)
+                struct hltb_shellui_settle settle{};
+                pid_t settled_pid = 0;
+                for (;;) {
+                    pid_t seen_pid = find_shellui_pid();
+                    if (hltb_shellui_settle_step(&settle, active_pid, seen_pid,
+                                                 wall_clock_ms())) {
+                        settled_pid = seen_pid;
+                        break;
+                    }
+                    sleep(1);
+                }
+                if (settled_pid != find_shellui_pid())
                     continue;
+                supervisor_log("ShellUI pid=%d settled for %d seconds\n",
+                               static_cast<int>(settled_pid),
+                               HLTB_SHELLUI_SETTLE_SECS);
             }
 
             cleanup_stale_records(current_pid);

@@ -30,6 +30,31 @@ int hltb_rest_step(struct hltb_rest *r, int pending, int woke, long now) {
     return 1;
 }
 
+int hltb_shellui_settle_step(struct hltb_shellui_settle *s, pid_t old_pid,
+                             pid_t current_pid, long wall_now) {
+    if (current_pid <= 0 || current_pid == old_pid) {
+        s->seen_pid = current_pid;
+        s->wall_prev = wall_now;
+        s->stable_seconds = 0;
+        return 0;
+    }
+
+    if (!s->seen_pid || s->seen_pid != current_pid) {
+        s->seen_pid = current_pid;
+        s->wall_prev = wall_now;
+        s->stable_seconds = 1;
+    } else if (wall_now < s->wall_prev ||
+               wall_now - s->wall_prev > HLTB_SHELLUI_SETTLE_CLOCK_GAP_MS) {
+        s->wall_prev = wall_now;
+        s->stable_seconds = 0;
+    } else {
+        s->wall_prev = wall_now;
+        s->stable_seconds++;
+    }
+
+    return s->stable_seconds >= HLTB_SHELLUI_SETTLE_SECS;
+}
+
 /*
  * Renderer-local Rest Mode monitor. This runs on the renderer's worker thread,
  * independently of the privileged watcher process.
