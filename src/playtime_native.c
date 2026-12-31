@@ -80,6 +80,7 @@ static atomic_int catalog_miss;
 /* Set by the worker after a rescan appends entries. */
 static atomic_int catalog_grew;
 #define HLTB_RESCAN_SECONDS 30
+#define HLTB_OVERLAY_MAINTENANCE_INTERVAL 4
 struct cache {
     atomic_int state;
     atomic_long expires;
@@ -1356,7 +1357,10 @@ static void update_hook(void *app) {
                 clear_tracked(&active);
         }
     }
-    if (active.source)
+    /* A visible card is stable between changes; keep maintenance responsive
+     * while avoiding managed/native widget queries on every UI frame. */
+    if (active.source &&
+        (active.rendered <= 0 || frame % HLTB_OVERLAY_MAINTENANCE_INTERVAL == 0))
         render(&active);
     if (active.source)
     if (frame % 600 == 0)
