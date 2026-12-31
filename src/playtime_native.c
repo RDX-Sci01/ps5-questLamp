@@ -128,6 +128,8 @@ struct event {
 static struct event pending;
 static unsigned selection_generation, pending_generation;
 static int selected_index = -1, selected_by_text;
+static uint32_t startup_anchor;
+static int startup_finished, startup_pill_active;
 static uint32_t selected_root_handle, selected_title_handle, selected_title_node_handle;
 static uint32_t selected_origin_handle;
 static uint32_t hub_probe_node, hub_probe_label;
@@ -376,6 +378,13 @@ static void text_hook(void *node, void *label) {
     hltb_native_text_original(node, label);
     if (!node_handle || !label_handle)
         goto done;
+    if (!startup_finished && !startup_pill_active) {
+        uint32_t candidate = retain(label);
+        if (candidate) {
+            release(startup_anchor);
+            startup_anchor = candidate;
+        }
+    }
     void *test_id = ptr(node, test_off);
     if (string_is(test_id, "post-cover-concept-name")) {
         void *text = invoke(label_display, label, NULL);
@@ -456,6 +465,8 @@ struct tracked {
 };
 static struct tracked active;
 static unsigned active_generation;
+static struct tracked startup_pill;
+#define STARTUP_PILL_INDEX (-2)
 static Method *method_inherited(Class *c, const char *name, int count) {
     for (; c; c = mono_class_get_parent(c)) {
         Method *m = mono_class_get_method_from_name(c, name, count);
@@ -670,27 +681,28 @@ static int metrics_background(void *container) {
     return set_float(set_radius, container, 16.0f);
 }
 static int position_container(struct tracked *t) {
-    void *source = mono_gchandle_get_target(t->source);
+    void *source = t->source ? mono_gchandle_get_target(t->source) : NULL;
     void *container = mono_gchandle_get_target(t->container);
     void *parent = t->attach_parent ? mono_gchandle_get_target(t->attach_parent) : NULL;
     void *origin = t->origin_root ? mono_gchandle_get_target(t->origin_root) : parent;
 
-    if (!source || !container || !parent || is_disposed(container) ||
+    if ((!source && t->index != STARTUP_PILL_INDEX) || !container || !parent || is_disposed(container) ||
         is_disposed(parent) || is_disposed(origin))
         return 0;
 
-    void *current = source, *control = NULL;
+    if (t->index != STARTUP_PILL_INDEX) {
+        void *current = source, *control = NULL;
+        for (unsigned n = 0; n < t->path_count; n++) {
+            control = mono_gchandle_get_target(t->path[n]);
+            if (!control || native_parent(current) != control || is_disposed(control))
+                return 0;
+            current = control;
+        }
 
-    for (unsigned n = 0; n < t->path_count; n++) {
-        control = mono_gchandle_get_target(t->path[n]);
-        if (!control || native_parent(current) != control || is_disposed(control))
+        if ((t->path_count && (!control || native_parent(control) != origin)) ||
+            (!t->path_count && native_parent(source) != origin))
             return 0;
-        current = control;
     }
-
-    if ((t->path_count && (!control || native_parent(control) != origin)) ||
-        (!t->path_count && native_parent(source) != origin))
-        return 0;
 
     /* Stable top-right positioning. */
     const float right_margin = 104.0f;
@@ -1148,6 +1160,86 @@ fail:
     t->rendered = -1;
     log_event("sibling annotation construction failed; waiting for native update\n");
 }
+static void render_startup_pill(void *source) {
+    struct tracked *t = &startup_pill;
+    t->index = STARTUP_PILL_INDEX;
+    t->panel_width = 248.0f;
+    t->panel_height = 64.0f;
+    t->source = retain(source);
+    if (!t->source || !capture_anchors(t, source))
+        goto fail;
+    release(t->source);
+    t->source = 0;
+
+    void *panel = mono_object_new(mono_domain_get(), panel_class);
+    if (!panel || !(t->container = retain(panel)) ||
+        !call(panel_ctor, panel, NULL, NULL))
+        goto fail;
+    t->container_initialized = 1;
+    if (!set_float(set_width, panel, t->panel_width) ||
+        !set_float(set_height, panel, t->panel_height) || !metrics_background(panel) ||
+        !set_float(set_radius, panel, 32.0f))
+        goto fail;
+
+    void *label = mono_object_new(mono_domain_get(), label_class);
+    if (!label || !(t->annotation = retain(label)) ||
+        !call(label_ctor, label, NULL, NULL))
+        goto fail;
+    t->label_initialized = 1;
+    static const float white[4] = {1, 1, 1, 1};
+    void *text = mono_string_new(mono_domain_get(), "QuestLamp loading...");
+    uint32_t text_handle = text ? retain(text) : 0;
+    int max_lines = 1;
+    bool fit = true;
+    void *text_args[] = {text};
+    void *line_args[] = {&max_lines};
+    void *fit_args[] = {&fit};
+    int ok = text_handle && label_style(source, label, 20, white) &&
+             call(set_max_lines, label, line_args, NULL) &&
+             call(fit_height, label, fit_args, NULL) &&
+             call(label_text, label, text_args, NULL);
+    if (text_handle)
+        release(text_handle);
+    if (!ok || !set_float(set_width, label, 212.0f) ||
+        !set_float(set_height, label, 38.0f) || !set_float(set_x, label, 18.0f) ||
+        !set_float(set_y, label, 13.0f))
+        goto fail;
+
+    void *parent = mono_gchandle_get_target(t->attach_parent);
+    void *label_args[] = {label};
+    void *panel_args[] = {panel};
+    if (!call(append_child, panel, label_args, NULL) || !position_container(t) ||
+        !call(append_child, parent, panel_args, NULL))
+        goto fail;
+    t->rendered = 1;
+    startup_pill_active = 1;
+    panels_created++;
+    log_event("startup pill shown\n");
+    return;
+fail:
+    clear_tracked(t);
+    startup_pill_active = 0;
+    log_event("startup pill unavailable\n");
+}
+static void update_startup_pill(unsigned frame) {
+    if (startup_anchor && startup_finished) {
+        release(startup_anchor);
+        startup_anchor = 0;
+    }
+    if (!startup_finished && !startup_pill_active && startup_anchor) {
+        void *source = mono_gchandle_get_target(startup_anchor);
+        uint32_t anchor = startup_anchor;
+        startup_anchor = 0;
+        if (!is_disposed(source))
+            render_startup_pill(source);
+        release(anchor);
+    }
+    if (startup_pill_active && frame % HLTB_OVERLAY_MAINTENANCE_INTERVAL == 0 &&
+        !position_container(&startup_pill)) {
+        clear_tracked(&startup_pill);
+        startup_pill_active = 0;
+    }
+}
 static uint32_t widget_scene_root(void *widget) {
     if (!widget || is_disposed(widget))
         return 0;
@@ -1292,6 +1384,10 @@ static void update_hook(void *app) {
         clear_pending();
         clear_hub_probe();
         clear_tracked(&active);
+        clear_tracked(&startup_pill);
+        startup_pill_active = 0;
+        release(startup_anchor);
+        startup_anchor = 0;
         release(selected_root_handle);
         release(selected_title_handle);
         release(selected_title_node_handle);
@@ -1367,11 +1463,18 @@ static void update_hook(void *app) {
                 clear_tracked(&active);
         }
     }
+    update_startup_pill(frame);
     /* A visible card is stable between changes; keep maintenance responsive
      * while avoiding managed/native widget queries on every UI frame. */
     if (active.source &&
         (active.rendered <= 0 || frame % HLTB_OVERLAY_MAINTENANCE_INTERVAL == 0))
         render(&active);
+    if (active.rendered > 0 && startup_pill_active) {
+        clear_tracked(&startup_pill);
+        startup_pill_active = 0;
+        startup_finished = 1;
+        log_event("startup pill cleared; game card ready\n");
+    }
     if (active.source)
     if (frame % 600 == 0)
         log_event("runtime frame=%u switches=%u panels=%u/%u handles=%u peak=%u coalesced=%u "
