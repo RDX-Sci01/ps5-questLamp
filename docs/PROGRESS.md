@@ -13,10 +13,11 @@ Implemented paths:
 - `src/catalog*.c`: read-only installed-game title discovery and controller-to-
   ShellUI catalog transfer.
 - `src/cache.c`: title-bound, expiring successful lookup cache.
-- `src/shell_native.c`: asynchronous lookup worker and native text annotation.
+- `src/playtime_native.c`: asynchronous lookup worker and native text and metrics
+  rendering.
 - `tools/inject_native.cpp`: guarded ELF injection, validated trampolines,
   verified patch writes, rollback and native-byte restoration.
-- `build/hltb.elf`: main single-payload deliverable, built from source.
+- `build/questlamp.elf`: main single-payload deliverable, built from source.
 
 See [VALIDATION.md](VALIDATION.md) for current evidence and practical limits.
 

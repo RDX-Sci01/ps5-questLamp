@@ -157,12 +157,16 @@ static int sync_all(pid_t self, pid_t shellui_pid, int reexport) {
         if (!n)
             n = hltb_catalog_load(games, HLTB_CATALOG_MAX);
     }
+    hltb_cache_snapshot *cache = hltb_cache_snapshot_open();
     unsigned fetched = 0, skipped = 0, failed = 0, net_errors = 0;
     for (size_t i = 0; i < n; i++) {
-        if (!watcher_active(self, shellui_pid))
+        if (!watcher_active(self, shellui_pid)) {
+            hltb_cache_snapshot_close(cache);
             return 0;
+        }
         if (rest_tick()) {
             wlog_printf("rest: sync paused\n");
+            hltb_cache_snapshot_close(cache);
             return 1; /* retried later */
         }
         /* Skip homebrew title IDs (PPSA99xxx). */
@@ -178,7 +182,9 @@ static int sync_all(pid_t self, pid_t shellui_pid, int reexport) {
         hltb_result r = {0};
         time_t exp = 0;
         int stale = 0;
-        int cached = !hltb_cache_read_state(games[i].title, &r, &exp, &stale);
+        int cached = cache ? !hltb_cache_snapshot_read_state(cache, games[i].title, &r, &exp,
+                                                              &stale)
+                           : !hltb_cache_read_state(games[i].title, &r, &exp, &stale);
         if (cached && !stale) {
             skipped++;
             continue;
@@ -187,6 +193,8 @@ static int sync_all(pid_t self, pid_t shellui_pid, int reexport) {
         int rc = hltb_lookup(games[i].title, &fresh);
         if (!rc && fresh.main_seconds > 0) {
             int saved = hltb_cache_write(games[i].title, &fresh);
+            if (cache)
+                (void)hltb_cache_snapshot_store(cache, games[i].title, &fresh);
             wlog_printf("sync ok id=%s title=%s main=%u saved=%d stale=%d\n", games[i].id,
                         games[i].title, fresh.main_seconds, saved, stale);
             fetched++;
@@ -209,6 +217,7 @@ static int sync_all(pid_t self, pid_t shellui_pid, int reexport) {
     }
     wlog_printf("sync pass total=%zu fetched=%u skipped=%u failed=%u\n", n, fetched, skipped,
                 failed);
+    hltb_cache_snapshot_close(cache);
     return net_errors >= 3;
 }
 

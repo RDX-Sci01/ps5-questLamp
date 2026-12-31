@@ -79,7 +79,7 @@ or unavailable estimates can leave a title unannotated.
 
 ## Final packaged startup and storage checks
 
-The main single-file `hltb.elf` was deployed directly to elfldr and reported:
+The main single-file `questlamp.elf` was deployed directly to elfldr and reported:
 
 ```text
 Exporting 31 console game titles for ShellUI
