@@ -21,6 +21,25 @@ int main(void) {
     assert(!hltb_rest_step(&r, 0, 0, 11000));
     assert(hltb_rest_step(&r, 1, 0, 12000)); /* next request pauses again */
     assert(!hltb_rest_step(&r, 1, 0, 12000 + HLTB_REST_GIVEUP_MS));
+
+    struct hltb_shellui_settle s = {0, 0, 0};
+    for (int i = 1; i < HLTB_SHELLUI_SETTLE_SECS; i++)
+        assert(!hltb_shellui_settle_step(&s, 59, 133, i * 1000L));
+    assert(hltb_shellui_settle_step(&s, 59, 133,
+                                    HLTB_SHELLUI_SETTLE_SECS * 1000L));
+
+    s = (struct hltb_shellui_settle){0, 0, 0};
+    assert(!hltb_shellui_settle_step(&s, 59, 133, 1000));
+    assert(!hltb_shellui_settle_step(&s, 59, 120, 2000)); /* PID changed */
+    assert(!hltb_shellui_settle_step(&s, 59, 120, 15000)); /* clock jump */
+    for (int i = 16; i <= 45; i++) {
+        int stable = hltb_shellui_settle_step(&s, 59, 120, i * 1000L);
+        assert(stable == (i == 45));
+    }
+
+    s = (struct hltb_shellui_settle){0, 0, 0};
+    assert(!hltb_shellui_settle_step(&s, 59, 59, 1000));
+    assert(!hltb_shellui_settle_step(&s, 59, 0, 2000));
     puts("Rest Mode wake detection and pause state passed");
     return 0;
 }
