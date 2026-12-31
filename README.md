@@ -178,7 +178,8 @@ curl -O ftp://<console-ip>:<ftp-port>/system_tmp/hltb-supervisor.log
 - **"QuestLamp failed to load"** or **"cannot attach to ShellUI yet"**: check
   `hltb-supervisor.log`. Refused attaches are retried automatically.
 - **A game shows no estimates**: HowLongToBeat may have no entry, or its title
-  may not match closely enough.
+  may not match closely enough. The overlay still shows your play time and
+  trophies when that local data is available.
 
 ## Compatibility and current status
 

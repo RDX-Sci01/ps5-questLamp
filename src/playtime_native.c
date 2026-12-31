@@ -87,8 +87,21 @@ struct cache {
     atomic_uint revision;
     char label[320];
 };
+static const char unavailable_metrics[] =
+    "Main Story: N/A\nMain + Extra: N/A\nCompletionist: N/A";
 static struct cache cache[HLTB_CATALOG_MAX];
 static pthread_mutex_t cache_mutex = PTHREAD_MUTEX_INITIALIZER;
+static void cache_unavailable(size_t index, time_t retry_after) {
+    pthread_mutex_lock(&cache_mutex);
+    int changed = strcmp(cache[index].label, unavailable_metrics) != 0;
+    if (changed)
+        snprintf(cache[index].label, sizeof cache[index].label, "%s", unavailable_metrics);
+    pthread_mutex_unlock(&cache_mutex);
+    if (changed)
+        atomic_fetch_add_explicit(&cache[index].revision, 1, memory_order_release);
+    atomic_store_explicit(&cache[index].retry_after, retry_after, memory_order_release);
+    atomic_store_explicit(&cache[index].state, 3, memory_order_release);
+}
 static atomic_int enabled, frames;
 static int parent_off, root_off, disposed_off, span_off, test_off, children_off;
 static int span_id_off, span_outer_off, span_inner_off;
@@ -978,7 +991,8 @@ static void render(struct tracked *t) {
             remove_annotation(t);
         return;
     }
-    if (t->rendered < 0 || atomic_load_explicit(&cache[t->index].state, memory_order_acquire) != 2)
+    int state = atomic_load_explicit(&cache[t->index].state, memory_order_acquire);
+    if (t->rendered < 0 || (state != 2 && state != 3))
         return;
     t->lines = 3;
     float height = 48.0f * 3;
@@ -1629,12 +1643,8 @@ __attribute__((visibility("default"), noreturn)) void *elf_main(void *args) {
                         atomic_store_explicit(&cache[index].expires, expires, memory_order_release);
                         atomic_fetch_add_explicit(&cache[index].revision, 1, memory_order_release);
                         atomic_store_explicit(&cache[index].state, 2, memory_order_release);
-                    } else if (!have_cached) {
-                        atomic_store_explicit(&cache[index].retry_after,
-                                              time(NULL) + (rc > 0 ? 86400 : 300),
-                                              memory_order_release);
-                        atomic_store_explicit(&cache[index].state, 3, memory_order_release);
-                    }
+                    } else if (!have_cached)
+                        cache_unavailable(index, time(NULL) + (rc > 0 ? 86400 : 300));
                     log_event("lookup title=%s status=%d seconds=%u frames=%d\n",
                               games[index].title, rc, fresh.main_seconds, atomic_load(&frames));
                 }
