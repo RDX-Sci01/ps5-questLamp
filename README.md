@@ -253,6 +253,11 @@ implementation have since expanded to include native ShellUI rendering,
 catalog and statistics components, lifecycle management and a resident
 supervisor.
 
+### Contributors
+
+- [Copilot coding agent](https://github.com/apps/copilot-swe-agent)
+  (`copilot-swe-agent[bot]`), co-author on implementation, tests and documentation.
+
 The project also incorporates and builds upon work from:
 
 - [ps5-payload-dev/sdk](https://github.com/ps5-payload-dev/sdk)
