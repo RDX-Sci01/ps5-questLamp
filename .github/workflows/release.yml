@@ -52,9 +52,9 @@ jobs:
       - name: Package release assets
         run: |
           mkdir -p dist
-          cp build/hltb.elf build/hltb-query.elf dist/
+          cp build/questlamp.elf build/hltb-query.elf dist/
           cd dist
-          sha256sum hltb.elf hltb-query.elf > SHA256SUMS
+          sha256sum questlamp.elf hltb-query.elf > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -86,7 +86,7 @@ jobs:
       - name: Verify and publish assets
         run: |
           (cd dist && sha256sum --check SHA256SUMS)
-          assets=(dist/hltb.elf dist/hltb-query.elf dist/SHA256SUMS)
+          assets=(dist/questlamp.elf dist/hltb-query.elf dist/SHA256SUMS)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else
