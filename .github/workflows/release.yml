@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      SDK_VERSION: v0.44
-      SDK_SHA256: 4d06eab777bb135705b5a6816688c9132efb246093fe606ac488ab6cf65ca5b0
+      SDK_VERSION: v0.50
+      SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
       LLVM_CONFIG: /usr/bin/llvm-config-18
       HOST_CC: clang-18
     steps:
