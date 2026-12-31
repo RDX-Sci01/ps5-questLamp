@@ -1,8 +1,8 @@
-## QuestLamp v1.00
+## QuestLamp v0.1.0
 
 Initial stable release.
 
 Release assets:
 
-- `questlamp_v1.00.elf` — versioned payload asset.
+- `questlamp_v0.1.0.elf` — versioned payload asset.
 - `SHA256SUMS` — checksum for the ELF asset.
