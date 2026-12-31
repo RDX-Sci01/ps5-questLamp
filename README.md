@@ -1,3 +1,5 @@
+<img height="400px" alt="image" src="https://github.com/user-attachments/assets/90e77976-c905-4e42-a933-47b7af6c08c0" />
+
 # HLTB QuestLamp
 
 **A native PlayStation 5 game information and statistics overlay.**
