@@ -470,16 +470,19 @@ static bool install_for_shellui(pid_t pid) {
 }
 
 /* A second copy of hltb.elf must not race the first one to inject. The lock is
- * released by the kernel when the holder exits. */
-static bool single_instance() {
-    int fd = open("/system_tmp/hltb-supervisor.lock", O_RDWR | O_CREAT, 0644);
+ * released by the kernel when the holder exits. Return -1 on lock errors so
+ * an inability to establish singleton ownership can never fail open. */
+static int single_instance() {
+    int fd = open("/system_tmp/hltb-supervisor.lock", O_RDWR | O_CREAT, 0600);
     if (fd < 0)
-        return true;
-    if (flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK) {
+        return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB)) {
+        int err = errno;
         close(fd);
-        return false;
+        errno = err;
+        return (err == EWOULDBLOCK || err == EAGAIN) ? 0 : -1;
     }
-    return true; /* fd stays open to hold the lock */
+    return fd; /* Keep the descriptor open to hold the lock. */
 }
 
 extern "C" int sceKernelSendNotificationRequest(int, void *, size_t, int);
@@ -498,10 +501,18 @@ static int run_shellui_supervisor() {
     /* Payload managers list this instead of the generic "payload.elf". */
     syscall(SYS_thr_set_name, -1, "questlamp.elf");
 
-    if (!single_instance()) {
+    int instance_lock = single_instance();
+    if (instance_lock == 0) {
         std::puts("HLTB supervisor is already running");
         notify("QuestLamp is already running. Restart the console to load a new build.");
         return 0;
+    }
+    if (instance_lock < 0) {
+        supervisor_log("cannot acquire supervisor lock: errno=%d (%s)\n", errno,
+                       std::strerror(errno));
+        std::puts("QuestLamp could not verify singleton ownership");
+        notify("QuestLamp could not start safely. See hltb-supervisor.log.");
+        return 1;
     }
 
     pid_t active_pid = 0;

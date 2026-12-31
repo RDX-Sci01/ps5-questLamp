@@ -2,6 +2,7 @@
 #include "cJSON.h"
 #include "hltb.h"
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,17 @@ int main(void) {
     assert(!strcmp(label, "Main Story: 30m"));
     assert(hltb_format_time(0, label, sizeof label) == -1);
     assert(hltb_format_time(10000, label, 5) == -1);
+    assert(hltb_format_time(UINT_MAX, label, sizeof label) == 0);
+    assert(hltb_format_time(10000, NULL, sizeof label) == -1);
+    hltb_normalize("ignored", NULL, 1);
+    hltb_normalize("ignored", label, 0);
+    hltb_normalize(NULL, label, sizeof label);
+    assert(!label[0]);
+    {
+        const char truncated[] = {(char)0xe2, 0};
+        hltb_normalize(truncated, label, sizeof label);
+        assert(label[0] == truncated[0] && !label[1]);
+    }
     assert(!hltb_parse_result("{\"data\":[{\"game_id\":1,\"game_name\":\"X\",\"comp_main\":3600,"
                               "\"comp_plus\":7200,\"comp_100\":10800}]}",
                               "X", &r));

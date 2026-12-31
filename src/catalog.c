@@ -40,6 +40,15 @@ static uint32_t le32(const unsigned char *b) {
 }
 static uint16_t le16(const unsigned char *b) { return (uint16_t)b[0] | (uint16_t)b[1] << 8; }
 
+static int valid_game_id(const char *id) {
+    if (strlen(id) != 9 || (strncmp(id, "PPSA", 4) && strncmp(id, "CUSA", 4)))
+        return 0;
+    for (size_t i = 4; i < 9; i++)
+        if (id[i] < '0' || id[i] > '9')
+            return 0;
+    return 1;
+}
+
 /* Parse PS4 SFO with bounds checks; never write console metadata. */
 static int sfo_title(const unsigned char *b, size_t len, char *out, size_t cap) {
     if (len < 20 || memcmp(b, "\0PSF", 4))
@@ -64,6 +73,8 @@ static int sfo_title(const unsigned char *b, size_t len, char *out, size_t cap) 
 }
 
 size_t hltb_catalog_load(struct hltb_game *games, size_t cap) {
+    if (cap && !games)
+        return 0;
     const char *roots[] = {"/user/appmeta", "/system_data/priv/appmeta"};
     size_t count = 0;
     for (size_t r = 0; r < sizeof roots / sizeof roots[0]; r++) {
@@ -72,8 +83,7 @@ size_t hltb_catalog_load(struct hltb_game *games, size_t cap) {
             continue;
         struct dirent *e;
         while (count < cap && (e = readdir(d))) {
-            if (strlen(e->d_name) != 9 ||
-                (strncmp(e->d_name, "PPSA", 4) && strncmp(e->d_name, "CUSA", 4)))
+            if (!valid_game_id(e->d_name))
                 continue;
             size_t i;
             for (i = 0; i < count; i++)

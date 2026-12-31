@@ -21,13 +21,29 @@ static unsigned total_seen;
 static std::string all;
 static int no_data, absent, unreadable, save_fail, save_errno;
 static char last_note[120];
+static bool valid_title_id(const std::string& id) {
+    if (id.size() != 9 || (id.compare(0, 4, "PPSA") && id.compare(0, 4, "CUSA")))
+        return false;
+    for (size_t i = 4; i < id.size(); ++i)
+        if (id[i] < '0' || id[i] > '9')
+            return false;
+    return true;
+}
+static bool valid_set_id(const std::string& id) {
+    if (id.size() != 12 || id.compare(0, 4, "NPWR") || id[9] != '_')
+        return false;
+    for (size_t i = 4; i < 9; ++i)
+        if (id[i] < '0' || id[i] > '9')
+            return false;
+    return id[10] >= '0' && id[10] <= '9' && id[11] >= '0' && id[11] <= '9';
+}
 static void capture(const char* fmt, ...) {
     char line[160];
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    std::snprintf(last_note, sizeof last_note, "%s", line);
+    std::snprintf(last_note, sizeof last_note, "%.*s", (int)sizeof last_note - 1, line);
     const char* at = std::strstr(line, ": ");
     unsigned got, count;
     if (at && std::sscanf(at + 2, "%u of %u", &got, &count) == 2) total_seen += count;
@@ -35,6 +51,7 @@ static void capture(const char* fmt, ...) {
 
 // npbind.dat: big-endian tag/length records from 0x80; tag 0x10 is the NPWR id.
 static std::string set_for(const std::string& title) {
+    if (!valid_title_id(title)) return "";
     const std::string paths[] = {ROOT "/user/app/" + title + "/sce_sys/trophy2/npbind.dat",
                                  ROOT "/system_data/priv/appmeta/" + title + "/trophy2/npbind.dat",
                                  ROOT "/system_data/priv/appmeta/" + title + "/npbind.dat"};
@@ -46,7 +63,7 @@ static std::string set_for(const std::string& title) {
             if (at + 4 + len > d.size()) break;
             if (tag == 0x10) {
                 std::string id = d.substr(at + 4, len).c_str();
-                if (id.size() == 12 && !id.compare(0, 4, "NPWR") && id.find('/') == std::string::npos) return id;
+                if (valid_set_id(id)) return id;
                 break;
             }
             at += 4 + len;
@@ -66,7 +83,7 @@ static void format_record(char* out, size_t cap, const char* title, const Summar
 }
 
 static void one_title(const std::string& title, int& linked, int& written) {
-    if (title.size() != 9) return;
+    if (!valid_title_id(title)) return;
     const std::string set = set_for(title);
     if (set.empty()) return;
     ++linked;
@@ -133,6 +150,8 @@ struct Access {
 #endif
 
 extern "C" int hltb_mytrophies_export(char* why, size_t cap) {
+    if (!why || !cap)
+        return 0;
     int linked = 0, written = 0;
     no_data = absent = unreadable = save_fail = save_errno = 0;
     last_note[0] = 0;
@@ -146,7 +165,8 @@ extern "C" int hltb_mytrophies_export(char* why, size_t cap) {
     for (const char* root : {ROOT "/user/app", ROOT "/system_data/priv/appmeta"}) {
         if (DIR* d = opendir(root)) {
             int l = 0, w = 0;
-            while (dirent* e = readdir(d)) one_title(e->d_name, l, w);
+            while (dirent* e = readdir(d))
+                if (valid_title_id(e->d_name)) one_title(e->d_name, l, w);
             closedir(d);
             if (l > linked) linked = l;
             if (w > written) written = w;

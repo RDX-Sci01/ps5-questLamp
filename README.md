@@ -164,10 +164,15 @@ catalog URL under **Settings > Manage Sources**:
 https://raw.githubusercontent.com/RDX-Sci01/ps5-questLamp/main/payloads.json
 ```
 
-The catalog lists the main payload only; `hltb-query.elf` remains a diagnostic
-utility. When publishing a release, update `payloads.json` with its version,
-versioned release asset filename and URL, date, and SHA-256 checksum so Payload
-Manager can detect and verify the update. Release ELF names follow
+The catalog lists the main payload only. For normal play, load
+`questlamp.elf`; it performs HLTB lookups as needed. Do not load
+`hltb-query.elf` separately unless you want to test a standalone lookup or
+troubleshoot HLTB/network access. It is an optional diagnostic utility, not
+part of the overlay startup flow.
+
+When publishing a release, update `payloads.json` with its version, versioned
+release asset filename and URL, date, and SHA-256 checksum so Payload Manager
+can detect and verify the update. Release ELF names follow
 `<payload>_v<version>.elf`.
 
 The Makefile can also send it for you:

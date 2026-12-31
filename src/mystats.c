@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #define SL2 "file:/system_data/priv/system_logger2/nobackup/database/sl2_log.db?immutable=1"
+#define APPDB_MAX_BYTES (32 * 1024 * 1024)
 
 static int put_fails, put_errno;
 static char put_first[32];
@@ -50,43 +51,77 @@ static void flush_all(void) {
 }
 
 static int usable(const char *id, long long sec) {
-    return id && strlen(id) <= 15 && !strchr(id, '/') && sec >= 60;
+    if (!id || strlen(id) != 9 || sec < 60 ||
+        (strncmp(id, "PPSA", 4) && strncmp(id, "CUSA", 4)))
+        return 0;
+    for (size_t i = 4; i < 9; i++)
+        if (id[i] < '0' || id[i] > '9')
+            return 0;
+    return 1;
+}
+
+static int valid_iconinfo_table(const char *name) {
+    static const char prefix[] = "tbl_iconinfo_";
+    if (!name || strncmp(name, prefix, sizeof prefix - 1) || !name[sizeof prefix - 1])
+        return 0;
+    for (const char *p = name + sizeof prefix - 1; *p; p++)
+        if ((*p < '0' || *p > '9') && (*p < 'A' || *p > 'Z') &&
+            (*p < 'a' || *p > 'z') && *p != '_')
+            return 0;
+    return 1;
 }
 
 /* Fallback: the console's own per-game counter in app.db, read from a private copy. */
 static int from_appdb(char *why, size_t cap) {
+    if (!why || !cap)
+        return 0;
+    why[0] = 0;
     FILE *f = fopen("/system_data/priv/mms/app.db", "rb");
     long size = -1;
     unsigned char *img = NULL;
-    if (f && !fseek(f, 0, SEEK_END) && (size = ftell(f)) > 100 && !fseek(f, 0, SEEK_SET))
+    if (f && !fseek(f, 0, SEEK_END) && (size = ftell(f)) > 100 &&
+        size <= APPDB_MAX_BYTES && !fseek(f, 0, SEEK_SET))
         img = sqlite3_malloc64((sqlite3_uint64)size);
     int loaded = img && fread(img, 1, (size_t)size, f) == (size_t)size;
     if (f)
         fclose(f);
     if (!loaded) {
         sqlite3_free(img);
-        snprintf(why, cap, "cannot read app.db");
+        snprintf(why, cap, "%s", size > APPDB_MAX_BYTES ? "app.db too large" : "cannot read app.db");
         return 0;
     }
     img[18] = img[19] = 1; /* an in-memory copy cannot use WAL */
     sqlite3 *db = NULL;
     sqlite3_stmt *t = NULL, *q = NULL;
     int written = 0, tables = 0, rows = 0;
-    if (sqlite3_open(":memory:", &db) == SQLITE_OK &&
+    int opened = sqlite3_open(":memory:", &db) == SQLITE_OK;
+    int deserialized = opened &&
         sqlite3_deserialize(db, "main", img, size, size,
-                            SQLITE_DESERIALIZE_READONLY | SQLITE_DESERIALIZE_FREEONCLOSE) == SQLITE_OK &&
-        sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE name LIKE 'tbl_iconinfo_%'", -1,
-                           &t, NULL) == SQLITE_OK) {
-        while (sqlite3_step(t) == SQLITE_ROW) {
+                            SQLITE_DESERIALIZE_READONLY | SQLITE_DESERIALIZE_FREEONCLOSE) == SQLITE_OK;
+    if (deserialized)
+        img = NULL; /* SQLite now owns the image. */
+    int prepared = deserialized &&
+        sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE substr(name,1,13)='tbl_iconinfo_'",
+                           -1, &t, NULL) == SQLITE_OK;
+    if (prepared) {
+        int table_step;
+        while ((table_step = sqlite3_step(t)) == SQLITE_ROW) {
             tables++;
             char sql[256];
-            snprintf(sql, sizeof sql, "SELECT titleId, playedTimeOnConsole FROM \"%s\"",
-                     (const char *)sqlite3_column_text(t, 0));
-            if (sqlite3_prepare_v2(db, sql, -1, &q, NULL) != SQLITE_OK) {
+            const char *name = (const char *)sqlite3_column_text(t, 0);
+            if (!valid_iconinfo_table(name))
+                continue;
+            int sql_len = snprintf(sql, sizeof sql,
+                                   "SELECT titleId, playedTimeOnConsole FROM \"%s\"", name);
+            if (sql_len < 0 || (size_t)sql_len >= sizeof sql ||
+                sqlite3_prepare_v2(db, sql, -1, &q, NULL) != SQLITE_OK) {
                 snprintf(why, cap, "%s", sqlite3_errmsg(db));
+                sqlite3_finalize(q);
+                q = NULL;
                 continue;
             }
-            while (sqlite3_step(q) == SQLITE_ROW) {
+            int row_step;
+            while ((row_step = sqlite3_step(q)) == SQLITE_ROW) {
                 const char *id = (const char *)sqlite3_column_text(q, 0);
                 long long sec = sqlite3_column_int64(q, 1);
                 if (!usable(id, sec))
@@ -96,18 +131,27 @@ static int from_appdb(char *why, size_t cap) {
                 snprintf(text, sizeof text, "You: %lldh %02lldm", sec / 3600, sec / 60 % 60);
                 written += put(id, text);
             }
+            if (row_step != SQLITE_DONE)
+                snprintf(why, cap, "%s", sqlite3_errmsg(db));
             sqlite3_finalize(q);
+            q = NULL;
         }
-    } else
+        if (table_step != SQLITE_DONE)
+            snprintf(why, cap, "%s", sqlite3_errmsg(db));
+    } else {
         snprintf(why, cap, "%s", sqlite3_errmsg(db));
+    }
     if (!why[0])
         snprintf(why, cap, "tables=%d rows=%d", tables, rows);
     sqlite3_finalize(t);
     sqlite3_close(db);
+    sqlite3_free(img);
     return written;
 }
 
 int hltb_mystats_export(char *why, size_t cap) {
+    if (!why || !cap)
+        return 0;
     sqlite3 *db = NULL;
     sqlite3_stmt *q = NULL;
     char app[160] = {0}, journal[200] = {0};

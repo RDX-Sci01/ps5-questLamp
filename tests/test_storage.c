@@ -108,7 +108,29 @@ int main(void) {
                      .extra_seconds = 45000,
                      .completionist_seconds = 72000},
                 out = {0};
+    hltb_result invalid = r;
+    memset(invalid.game_name, 'x', sizeof invalid.game_name);
+    assert(hltb_cache_write("invalid", &invalid) == -1);
+    invalid = r;
+    invalid.game_id = 0;
+    assert(hltb_cache_write("invalid", &invalid) == -1);
     assert(hltb_cache_read("RESIDENT EVIL requiem", &out) == -1);
+    assert(!mkdir("cache.json", 0700));
+    assert(hltb_cache_write("Cannot replace unreadable cache", &r) == -1);
+    assert(!rmdir("cache.json"));
+    FILE *damaged = fopen("cache.json", "w");
+    assert(damaged);
+    fputs("{broken", damaged);
+    fclose(damaged);
+    assert(hltb_cache_read("RESIDENT EVIL requiem", &out) == -1);
+    assert(hltb_cache_write("Cannot replace malformed cache", &r) == -1);
+    damaged = fopen("cache.json", "r");
+    assert(damaged);
+    char damaged_bytes[16];
+    size_t damaged_n = fread(damaged_bytes, 1, sizeof damaged_bytes, damaged);
+    fclose(damaged);
+    assert(damaged_n == 7 && !memcmp(damaged_bytes, "{broken", 7));
+    unlink("cache.json");
     assert(!hltb_cache_write("RESIDENT EVIL requiem", &r));
     assert(!hltb_cache_read("RESIDENT EVIL requiem", &out));
     assert(out.main_seconds == 39800 && out.game_id == 169267);
@@ -171,12 +193,25 @@ int main(void) {
     assert(hltb_cache_read("RESIDENT EVIL requiem", &out) == -1);
     assert(!hltb_cache_write("RESIDENT EVIL requiem", &r));
     assert(hltb_cache_read("Resident Evil 4", &out) == -1);
+    assert(hltb_cache_write("", &r) == -1);
+    strcpy(r.game_name, "");
+    assert(hltb_cache_write("Empty cache name", &r) == -1);
+    strcpy(r.game_name, "Resident Evil Requiem");
     const char *path = "cache.json";
     FILE *f = fopen(path, "w");
     assert(f);
     fputs("{\"title\":\"Different Game\",\"timestamp\":0,\"response\":{}}", f);
     fclose(f);
     assert(hltb_cache_read("RESIDENT EVIL requiem", &out) == -1);
+    assert(hltb_cache_write("Cannot replace non-array cache", &r) == -1);
+    f = fopen(path, "r");
+    assert(f);
+    char wrong_root[128];
+    size_t wrong_root_n = fread(wrong_root, 1, sizeof wrong_root, f);
+    fclose(f);
+    assert(wrong_root_n == strlen("{\"title\":\"Different Game\",\"timestamp\":0,\"response\":{}}"));
+    assert(!memcmp(wrong_root, "{\"title\":\"Different Game\",\"timestamp\":0,\"response\":{}}",
+                   wrong_root_n));
     struct hltb_game games[2] = {
         {"PPSA31246", 10009999, "RESIDENT EVIL requiem", "Resident Evil Requiem Localized"},
         {"CUSA01113", 234567, "Gravity Rush™", ""}},
@@ -186,6 +221,14 @@ int main(void) {
     assert(read[0].concept_id == 10009999 &&
            !strcmp(read[0].alias, "Resident Evil Requiem Localized"));
     assert(read[1].concept_id == 234567 && !strcmp(read[1].title, "Gravity Rush™"));
+    struct hltb_game invalid_game = {"PPSA../..", 0, "Invalid", ""};
+    assert(hltb_catalog_save("catalog.bin", &invalid_game, 1) == -1);
+    assert(hltb_catalog_save(NULL, games, 2) == -1);
+    assert(hltb_catalog_save("catalog.bin", NULL, 1) == -1);
+    assert(!hltb_catalog_save("empty-catalog.bin", NULL, 0));
+    assert(hltb_catalog_read("empty-catalog.bin", NULL, 0) == 0);
+    assert(hltb_catalog_read(NULL, read, 2) == 0);
+    assert(hltb_catalog_read("catalog.bin", NULL, 2) == 0);
     /* Malformed/missing app.db must be ignored safely without mutating entries. */
     assert(hltb_catalog_enrich_appdb("missing.db", read, 2, 2) == 2);
     FILE *bad_db = fopen("bad.db", "wb");
@@ -210,6 +253,7 @@ int main(void) {
     fputs("trailing garbage", f);
     fclose(f);
     assert(hltb_catalog_read("catalog.bin", read, 2) == 0);
+    unlink(path);
     assert(!hltb_cache_write("RESIDENT EVIL requiem", &r));
     // More than 16 valid titles must survive without eviction, within a bounded file.
     for (int i = 0; i < 40; i++) {
@@ -267,6 +311,7 @@ int main(void) {
     assert(!hltb_cache_read("Game 511", &out));
     unlink(path);
     unlink("catalog.bin");
+    unlink("empty-catalog.bin");
     assert(!chdir("/"));
     rmdir(temp);
     puts("Cache identity, cached values, catalog round-trip and malformed storage checks passed");
