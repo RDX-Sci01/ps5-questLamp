@@ -10,6 +10,8 @@ proxy, or companion service.
 The project combines a native renderer, an installed-game catalog, background
 data collection, persistent caching, and a resident payload supervisor.
 
+<img height="300px" alt="image" src="https://github.com/user-attachments/assets/44ca86a2-d311-49c1-bcb7-133447e2e4a9" />
+
 ## Features
 
 ### The overlay card
