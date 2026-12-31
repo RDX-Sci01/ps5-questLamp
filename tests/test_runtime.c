@@ -34,7 +34,7 @@ struct widget {
     bool app_scene;
 };
 static void *handles[256];
-static unsigned handle_count, object_count, disposed_count;
+static unsigned handle_count, object_count, disposed_count, visibility_reads;
 static int fail_handle_after = -1;
 static uintptr_t fail_method;
 static unsigned fail_method_after;
@@ -148,7 +148,7 @@ static float ww(void *p) { return ((struct widget *)p)->w; }
 static float wh(void *p) { return ((struct widget *)p)->h; }
 static float opacity(void *p) { return ((struct widget *)p)->opacity; }
 static void *parent(void *p) { return ((struct widget *)p)->parent; }
-static bool visible(void *p) { return ((struct widget *)p)->visible; }
+static bool visible(void *p) { visibility_reads++; return ((struct widget *)p)->visible; }
 static void sx(void *p,float f) { ((struct widget *)p)->x=f; }
 static void sy(void *p,float f) { ((struct widget *)p)->y=f; }
 static void so(void *p,float f) { ((struct widget *)p)->opacity=f; }
@@ -282,16 +282,26 @@ int main(void) {
     struct widget *panel=mono_gchandle_get_target(active.container);
     assert(panel->parent==mock_scene_root && panel->x>1000 && panel->y==120);
     assert(panel->visible && panel->opacity==1);
+    while (atomic_load(&frames) % HLTB_OVERLAY_MAINTENANCE_INTERVAL)
+        update_hook(NULL);
+    unsigned reads_before=visibility_reads;
+    update_hook(NULL);
+    assert(visibility_reads > reads_before);
+    reads_before=visibility_reads;
+    for (unsigned i=1;i<HLTB_OVERLAY_MAINTENANCE_INTERVAL;i++) update_hook(NULL);
+    assert(visibility_reads == reads_before);
+    update_hook(NULL);
+    assert(visibility_reads > reads_before);
     unsigned saved_handles=live_handles, saved_objects=object_count;
     for(int i=0;i<30;i++) {
         common.visible=i%2;
-        update_hook(NULL);
+        for (unsigned j=0;j<HLTB_OVERLAY_MAINTENANCE_INTERVAL;j++) update_hook(NULL);
         assert(panel->visible==common.visible);
         assert(live_handles==saved_handles && object_count==saved_objects);
     }
     assert(active.visibility_samples==8);
     common.visible=true;
-    update_hook(NULL);
+    for (unsigned j=0;j<HLTB_OVERLAY_MAINTENANCE_INTERVAL;j++) update_hook(NULL);
     /* A fixed screen host stays visible when the selected game's scene fades. */
     struct widget viewport={.visible=true,.opacity=1,.w=1920,.h=1080};
     struct widget app_scene={.app_scene=true,.scene_root=&viewport};
@@ -301,7 +311,7 @@ int main(void) {
     panel=mono_gchandle_get_target(active.container);
     assert(panel->parent==&viewport && active.origin_root);
     common.visible=false; common.opacity=0;
-    update_hook(NULL);
+    for (unsigned j=0;j<HLTB_OVERLAY_MAINTENANCE_INTERVAL;j++) update_hook(NULL);
     assert(panel->visible && panel->opacity==1 && panel->parent==&viewport);
     assert(panel->x>1000 && panel->y==120);
     /* Revealing played time keeps the same metrics component and native widgets. */
@@ -382,8 +392,8 @@ int main(void) {
         strcpy(cache[i].label, "Main Story: 53h 53m\nMain + Extra: 70h 00m\nCompletionist: 100h 00m");
     }
     strcpy(games[2].title, "Samson - A Tyndalston Story");
-    cache_unavailable(2, 1234);
-    assert(atomic_load(&cache[2].state) == 3 && atomic_load(&cache[2].retry_after) == 1234);
+    cache_pending(2);
+    assert(atomic_load(&cache[2].state) == 4);
     struct widget img_src = {.text = "{\"uri\":\"/user/catalog_downloader/conceptmeta/10000730/logo_17.png?ts=1\"}"};
     struct widget logo_img = {.parent = &react_root, .is_image = true, .source_obj = &img_src, .visible = true, .opacity = 1};
     common.first_child = &react_root;
@@ -400,13 +410,15 @@ int main(void) {
     for (int j = 0; j < 14; j++) update_hook(NULL);
     assert(selected_index == 2 && !selected_by_text && active.source && active.rendered == 1);
     /* An unmatched hyphenated HLTB title still shows the card and local details. */
-    assert(atomic_load(&cache[2].state) == 3 &&
+    assert(atomic_load(&cache[2].state) == 4 &&
            !strcmp(cache[2].label,
                    "Main Story: N/A\nMain + Extra: N/A\nCompletionist: N/A"));
     assert(active.part_count == 20);
     panel = mono_gchandle_get_target(active.container);
     assert(panel->h > 319.1f && panel->h < 319.3f);
     assert(panel->parent == &viewport && panel->x > 1000 && panel->y == 120);
+    cache_unavailable(2, 1234);
+    assert(atomic_load(&cache[2].state) == 3 && atomic_load(&cache[2].retry_after) == 1234);
     /* Switching from a text-matched game to a logo game in the same scene switches cleanly,
      * and hidden old ReactImageBox siblings are skipped in favor of visible ones. */
     title.text = games[0].title;

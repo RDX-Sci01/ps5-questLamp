@@ -80,6 +80,7 @@ static atomic_int catalog_miss;
 /* Set by the worker after a rescan appends entries. */
 static atomic_int catalog_grew;
 #define HLTB_RESCAN_SECONDS 30
+#define HLTB_OVERLAY_MAINTENANCE_INTERVAL 4
 struct cache {
     atomic_int state;
     atomic_long expires;
@@ -101,6 +102,16 @@ static void cache_unavailable(size_t index, time_t retry_after) {
         atomic_fetch_add_explicit(&cache[index].revision, 1, memory_order_release);
     atomic_store_explicit(&cache[index].retry_after, retry_after, memory_order_release);
     atomic_store_explicit(&cache[index].state, 3, memory_order_release);
+}
+static void cache_pending(size_t index) {
+    pthread_mutex_lock(&cache_mutex);
+    int changed = strcmp(cache[index].label, unavailable_metrics) != 0;
+    if (changed)
+        snprintf(cache[index].label, sizeof cache[index].label, "%s", unavailable_metrics);
+    pthread_mutex_unlock(&cache_mutex);
+    if (changed)
+        atomic_fetch_add_explicit(&cache[index].revision, 1, memory_order_release);
+    atomic_store_explicit(&cache[index].state, 4, memory_order_release);
 }
 static atomic_int enabled, frames;
 static int parent_off, root_off, disposed_off, span_off, test_off, children_off;
@@ -992,7 +1003,7 @@ static void render(struct tracked *t) {
         return;
     }
     int state = atomic_load_explicit(&cache[t->index].state, memory_order_acquire);
-    if (t->rendered < 0 || (state != 2 && state != 3))
+    if (t->rendered < 0 || (state != 2 && state != 3 && state != 4))
         return;
     t->lines = 3;
     float height = 48.0f * 3;
@@ -1356,7 +1367,10 @@ static void update_hook(void *app) {
                 clear_tracked(&active);
         }
     }
-    if (active.source)
+    /* A visible card is stable between changes; keep maintenance responsive
+     * while avoiding managed/native widget queries on every UI frame. */
+    if (active.source &&
+        (active.rendered <= 0 || frame % HLTB_OVERLAY_MAINTENANCE_INTERVAL == 0))
         render(&active);
     if (active.source)
     if (frame % 600 == 0)
@@ -1598,6 +1612,7 @@ __attribute__((visibility("default"), noreturn)) void *elf_main(void *args) {
         if (index >= 0 && (size_t)index < total && ++stable_ticks >= 3) {
             int cstate = atomic_load_explicit(&cache[index].state, memory_order_acquire);
             int need_load = cstate == 0 ||
+                            (cstate == 4 && !paused) ||
                             (cstate == 2 &&
                              now >= atomic_load_explicit(&cache[index].expires, memory_order_acquire)) ||
                             (cstate == 3 &&
@@ -1623,12 +1638,18 @@ __attribute__((visibility("default"), noreturn)) void *elf_main(void *args) {
                 }
                 if (paused) {
                     /* Look it up later; cached values stay on screen. */
-                    if (!have_cached)
-                        atomic_store_explicit(&cache[index].state, 0, memory_order_release);
-                    else if (needs_refresh)
+                    if (!have_cached) {
+                        if (cstate != 4)
+                            log_event("lookup deferred title=%s reason=rest-or-wake\n",
+                                      games[index].title);
+                        cache_pending(index);
+                    } else if (needs_refresh)
                         atomic_store_explicit(&cache[index].expires, now + 60,
                                               memory_order_release);
                 } else if (!have_cached || needs_refresh) {
+                    if (!have_cached)
+                        cache_pending(index);
+                    log_event("lookup begin title=%s\n", games[index].title);
                     hltb_result fresh = {0};
                     int rc = hltb_lookup(games[index].title, &fresh);
                     if (!rc && !hltb_format_metrics(&fresh, metrics, sizeof metrics)) {
