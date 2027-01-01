@@ -513,16 +513,16 @@ int main(void) {
     for (int j = 0; j < 14; j++)
         update_hook(NULL);
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
-           active.rendered == 1 && active.part_count == 12);
+           active.rendered == 1 && active.part_count == 14);
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->x == 0 && panel->y == 120 &&
            panel->w == 1920 && panel->h == 960);
     assert(!loading_pill_active);
     assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[0]))->text,
                    "QuestLamp"));
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[2]))->text,
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[4]))->text,
                    "Sackboy™: A Big Adventure"));
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[9]))->text,
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[11]))->text,
                    "Deleted Game  |  Played 2h 00m"));
     title.text = games[0].title;
     text_hook(title_node, &title);
