@@ -4,15 +4,15 @@
     {
       "id": "hltb-questlamp",
       "name": "HLTB QuestLamp",
-      "filename": "questlamp_v0.3.2.elf",
-      "url": "https://github.com/RDX-Sci01/ps5-questLamp/releases/download/v0.3.2/questlamp_v0.3.2.elf",
+      "filename": "questlamp_v0.3.3.elf",
+      "url": "https://github.com/RDX-Sci01/ps5-questLamp/releases/download/v0.3.3/questlamp_v0.3.3.elf",
       "description": "Native PS5 game information overlay with HowLongToBeat estimates, playtime, and trophy progress.",
-      "version": "v0.3.2",
-      "last_update": "2026-12-31",
+      "version": "v0.3.3",
+      "last_update": "2027-01-01",
       "category": "Utilities",
-      "checksum": "b0b11cf53b415ec90f1f95649ab20e0f8b590130cdac080a8d3d6d3fb6c29b70",
+      "checksum": "4ff28c2dae7d39f30da46fa0f4fa340904428060b7dc5dff05a413dbcf4ad6b8",
       "author": "RDX-Sci01",
-      "details_url": "https://raw.githubusercontent.com/RDX-Sci01/ps5-questLamp/main/docs/releases/v0.3.2.md",
+      "details_url": "https://raw.githubusercontent.com/RDX-Sci01/ps5-questLamp/main/docs/releases/v0.3.3.md",
       "source": "https://github.com/RDX-Sci01/ps5-questLamp"
     }
   ]
