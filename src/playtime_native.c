@@ -445,6 +445,15 @@ static void text_hook(void *node, void *label) {
         clear_hub_probe();
         select_game(index, node, label, ptr(node, root_off), 1,
                     (unsigned)atomic_load_explicit(&frames, memory_order_relaxed));
+    } else if (dashboard_id[0] && string_is(test_id, "poster-main-text")) {
+        void *text = invoke(label_display, label, NULL);
+        char *s = text ? mono_string_to_utf8(text) : NULL;
+        int index = s ? find_game(s) : -1;
+        if (s)
+            mono_free(s);
+        clear_hub_probe();
+        select_game(is_dashboard(index) ? index : -1, node, label, ptr(node, root_off), 1,
+                    (unsigned)atomic_load_explicit(&frames, memory_order_relaxed));
     } else if (string_is(test_id, "sub-text-1")) {
         /* Logo-art games omit post-cover-concept-name; sub-text-1 fires on every
          * Game Hub switch and lets update_hook read the logo/cover asset URI. */

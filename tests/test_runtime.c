@@ -529,12 +529,19 @@ int main(void) {
     assert(strstr(dashboard_text[5], "40%") &&
            strstr(dashboard_text[5], "Sackboy™: A Big Adventure"));
     assert(!strcmp(dashboard_text[8], "Deleted Game  |  Played 2h 00m"));
+    put(title_node, test_off, "poster-main-text");
+    title.text = "Payload Manager";
+    text_hook(title_node, &title);
+    for (int j = 0; j < 14; j++)
+        update_hook(NULL);
+    assert(selected_index == -1 && !active.source);
     title.text = "QuestLamp";
     text_hook(title_node, &title);
     for (int j = 0; j < 14; j++)
         update_hook(NULL);
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
            active.rendered == 1 && active.part_count == 13);
+    put(title_node, test_off, "post-cover-concept-name");
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->x == DASHBOARD_X && panel->y == DASHBOARD_Y &&
            panel->w == DASHBOARD_WIDTH && panel->h == DASHBOARD_HEIGHT);

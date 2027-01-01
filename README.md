@@ -196,13 +196,14 @@ in ShellUI until then, and a second copy of the payload will not start.
 ### Testing the dashboard tile
 
 Send `build/install-tile.elf` to the payload loader once, restart the console,
-then load `build/questlamp.elf` and highlight the QuestLamp tile. Confirm that
-the dashboard appears with local game, trophy, and any available deleted-game
-history, dismisses when another game is highlighted, and still works after Rest
-Mode and wake. Do not launch the tile; its deep link is intentionally a
-placeholder and launch behavior is not validated. Console validation is still
-required for this phase. The installer refuses to overwrite an existing app
-directory or dashboard ID file.
+then load `build/questlamp.elf`. From the Media tab, highlight the QuestLamp tile
+for about ten seconds, move to another media app, and return to QuestLamp.
+Confirm that its dashboard appears with local game, trophy, and any available
+deleted-game history, dismisses on the other app, and reappears on return. Also
+confirm it still works after Rest Mode and wake. Do not launch the tile; its deep
+link is intentionally a placeholder and launch behavior is not validated.
+Console validation is still required for this phase. The installer refuses to
+overwrite an existing app directory or dashboard ID file.
 
 ### Payload Manager
 
