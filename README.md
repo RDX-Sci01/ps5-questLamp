@@ -68,8 +68,8 @@ Almost There and Recently Deleted in columns beneath it. Its 1120×335 bounds
 at (760,350) keep it to the right of the tile title, Friends Who Play panel,
 and game actions visible in the console layout. It attaches to the active
 AppScene rather than the outer ShellUI scene. The card uses a dark slate
-background, soft white and gray text, and teal section accents; it does not
-dim the rest of the screen. Highlighting another game dismisses it. The
+background, cool-gray text, and teal section accents; it does not dim the rest
+of the screen. Highlighting another game dismisses it. The
 dashboard tile's launch behavior is still a placeholder and must not be tested
 by launching it.
 

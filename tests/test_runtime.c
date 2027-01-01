@@ -28,7 +28,9 @@ struct widget {
     struct widget *parent, *child, *first_child, *next_sibling;
     void *source_obj;
     float x, y, w, h, opacity;
+    float background_argb[4];
     bool disposed, visible, react_managed, is_image;
+    bool has_background;
     const char *text;
     char *owned_text;
     struct widget *super_scene;
@@ -131,7 +133,11 @@ void *mono_runtime_invoke(Method *m, void *obj, void **args, void **exception) {
     case WIDTH: w->w=*(float *)args[0]; return NULL;
     case X: w->x=*(float *)args[0]; return NULL;
     case Y: w->y=*(float *)args[0]; return NULL;
-    case GET_BACKGROUND: return rgba;
+    case SET_BACKGROUND:
+        memcpy(w->background_argb, args[0], sizeof w->background_argb);
+        w->has_background=true;
+        return NULL;
+    case GET_BACKGROUND: return w->has_background ? w->background_argb : rgba;
     case GET_RADIUS: value=15; return &value;
     case MEASURE: value=300; return &value;
     case STYLE_GET: return rgba;
@@ -162,6 +168,13 @@ static void *foreign(void *arg) {
     text_hook(NULL,NULL); update_hook(NULL); return NULL;
 }
 int main(void) {
+    float pui_color[4], palette_accent[4] = {0.28f, 0.82f, 0.75f, 1.0f};
+    rgba_to_pui_color(palette_accent, pui_color);
+    assert(pui_color[0] == 1.0f && pui_color[1] == 0.28f &&
+           pui_color[2] == 0.82f && pui_color[3] == 0.75f);
+    rgba_to_pui_color(dashboard_text_color, pui_color);
+    assert(pui_color[0] == 1.0f && pui_color[1] == 0.84f &&
+           pui_color[2] == 0.88f && pui_color[3] == 0.92f);
     unlink(HLTB_DASHBOARD_FILE);
     native_disposed=disposed; native_x=wx; native_y=wy; native_width=ww; native_height=wh;
     native_parent=parent; native_shown=native_visible=visible;
@@ -519,6 +532,10 @@ int main(void) {
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->x == DASHBOARD_X && panel->y == DASHBOARD_Y &&
            panel->w == DASHBOARD_WIDTH && panel->h == DASHBOARD_HEIGHT);
+    assert(panel->has_background && panel->background_argb[0] == 1.0f &&
+           panel->background_argb[1] == 0.035f &&
+           panel->background_argb[2] == 0.047f &&
+           panel->background_argb[3] == 0.063f);
     assert(!shell_viewport.child);
     assert(panel->x > 675 && panel->x + panel->w < viewport.w &&
            panel->y + panel->h < 720);

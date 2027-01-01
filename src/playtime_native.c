@@ -551,6 +551,19 @@ static int set_float(Method *m, void *obj, float value) {
     void *args[] = {&value};
     return call(m, obj, args, NULL);
 }
+/* Palettes use RGBA; PUI3 managed Color stores ARGB. */
+static void rgba_to_pui_color(const float rgba[4], float color[4]) {
+    color[0] = rgba[3];
+    color[1] = rgba[0];
+    color[2] = rgba[1];
+    color[3] = rgba[2];
+}
+static int set_background_rgba(void *widget, const float rgba[4]) {
+    float color[4];
+    rgba_to_pui_color(rgba, color);
+    void *args[] = {color};
+    return call(set_background, widget, args, NULL);
+}
 static int label_style(void *source, void *target, int size, const float *color) {
     /* Uniform 5% overlay reduction, including native font sizes. */
     size = (size * 95 + 50) / 100;
@@ -575,9 +588,9 @@ static int label_style(void *source, void *target, int size, const float *color)
     ok = ok && call(font_ctor, mono_object_unbox(font), size_args, NULL) &&
          call(styles[1].set, target, font_args, NULL);
     release(font_handle);
-    float rgba[4];
-    memcpy(rgba, color, sizeof rgba);
-    void *color_args[] = {rgba};
+    float pui_color[4];
+    rgba_to_pui_color(color, pui_color);
+    void *color_args[] = {pui_color};
     return ok && call(styles[2].set, target, color_args, NULL);
 }
 static int metrics_style(void *source, void *target) {
@@ -721,8 +734,7 @@ static int capture_anchors(struct tracked *t, void *source) {
 static int metrics_background(void *container) {
     /* The native played-time panel's own value, confirmed on console. */
     float rgba[4] = {0, 0, 0, 0.701961f};
-    void *args[] = {rgba};
-    if (!call(set_background, container, args, NULL))
+    if (!set_background_rgba(container, rgba))
         return 0;
     /* Log once what the panel actually holds, to diagnose wrong colours. */
     static int colour_logged;
@@ -730,10 +742,23 @@ static int metrics_background(void *container) {
     if (!colour_logged && get_background && call(get_background, container, NULL, &value) && value) {
         float got[4];
         memcpy(got, mono_object_unbox(value), sizeof got);
-        log_event("panel background rgba=%.3f,%.3f,%.3f,%.3f\n", got[0], got[1], got[2], got[3]);
+        log_event("panel background argb=%.3f,%.3f,%.3f,%.3f\n",
+                  got[0], got[1], got[2], got[3]);
         colour_logged = 1;
     }
     return set_float(set_radius, container, 16.0f);
+}
+static void log_dashboard_background(void *container) {
+    static int logged;
+    void *value = NULL;
+    if (logged || !get_background ||
+        !call(get_background, container, NULL, &value) || !value)
+        return;
+    float argb[4];
+    memcpy(argb, mono_object_unbox(value), sizeof argb);
+    log_event("dashboard background argb=%.3f,%.3f,%.3f,%.3f\n",
+              argb[0], argb[1], argb[2], argb[3]);
+    logged = 1;
 }
 static int position_container(struct tracked *t) {
     void *source = t->source ? mono_gchandle_get_target(t->source) : NULL;
@@ -917,12 +942,12 @@ static int parse_card(const char *text, struct card_data *c) {
     }
     return 1;
 }
+/* Palette values are authored RGBA; PUI calls convert them to ARGB. */
 static const float card_white[4] = {1.00f, 1.00f, 1.00f, 1},
                    card_grey[4] = {0.68f, 0.73f, 0.78f, 1},
                    card_rule[4] = {1, 1, 1, 0.15f},
-                   card_track[4] = {1, 1, 1, 0.20f}, /* dim: dark opaque greys showed as white */
+                   card_track[4] = {1, 1, 1, 0.20f},
                    card_accent[4] = {0.28f, 0.82f, 0.75f, 1};
-/* Platinum, gold, silver, bronze. Used as text colours: filled panels showed as white. */
 static const float card_grades[4][4] = {
     {0.55f, 0.76f, 1.00f, 1},
     {1.00f, 0.76f, 0.18f, 1},
@@ -957,10 +982,7 @@ static int card_part(struct tracked *t, void *container, const char *s, float x,
         if (!ok)
             return 0;
     } else {
-        float rgba[4];
-        memcpy(rgba, color, sizeof rgba);
-        void *color_args[] = {rgba};
-        if (!call(set_background, widget, color_args, NULL))
+        if (!set_background_rgba(widget, color))
             return 0;
     }
     void *args[] = {widget};
@@ -1040,6 +1062,7 @@ static int build_card(struct tracked *t, void *container, const struct card_data
 static char dashboard_text[DASHBOARD_LINES][160] = {
     "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " ",
     "RECENTLY DELETED", "No deleted games in history", " ", " "};
+static const float dashboard_text_color[4] = {0.84f, 0.88f, 0.92f, 1.0f};
 
 static int build_dashboard(struct tracked *t, void *container) {
     static const float x[DASHBOARD_LINES] = {
@@ -1054,15 +1077,14 @@ static int build_dashboard(struct tracked *t, void *container) {
     memcpy(lines, dashboard_text, sizeof lines);
     pthread_mutex_unlock(&cache_mutex);
     float backdrop[4] = {0.035f, 0.047f, 0.063f, 1.0f};
-    void *backdrop_args[] = {backdrop};
-    if (!call(set_background, container, backdrop_args, NULL) ||
+    if (!set_background_rgba(container, backdrop) ||
         !set_float(set_radius, container, 18.0f) ||
         !card_part(t, container, NULL, 32, 136, 1040, 1, 0, card_rule) ||
         !card_part(t, container, NULL, 536, 160, 1, 142, 0, card_rule))
         return 0;
     for (int i = 0; i < DASHBOARD_LINES; i++) {
         const float *color = i == 0 || i == 3 || i == 7 ? card_accent :
-                             i == 2 || i == 4 || i == 8 ? card_grey : card_white;
+                             i == 2 || i == 4 || i == 8 ? card_grey : dashboard_text_color;
         if (!card_part(t, container, lines[i], x[i], y[i], width[i], size[i] * 1.5f,
                        size[i], color))
             return 0;
@@ -1278,16 +1300,17 @@ static void render(struct tracked *t) {
         t->container_initialized = 1;
         void *args[] = {panel};
         float background[4] = {0, 0, 0, 0.88f};
-        void *background_args[] = {background};
         if (!set_float(set_width, panel, t->panel_width) ||
             !set_float(set_height, panel, t->panel_height) ||
-            !(dashboard ? (call(set_background, panel, background_args, NULL) &&
+            !(dashboard ? (set_background_rgba(panel, background) &&
                            set_float(set_radius, panel, 0.0f))
                         : metrics_background(panel)) ||
             !(dashboard ? build_dashboard(t, panel) : build_card(t, panel, &card)) ||
             !position_container(t) ||
             !call(append_child, mono_gchandle_get_target(t->attach_parent), args, NULL))
             goto fail;
+        if (dashboard)
+            log_dashboard_background(panel);
         t->rendered = 1;
         t->revision = revision;
         panels_created++;
