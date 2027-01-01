@@ -334,7 +334,9 @@ int main(void) {
     for (unsigned j=0;j<HLTB_OVERLAY_MAINTENANCE_INTERVAL;j++) update_hook(NULL);
     /* A fixed screen host stays visible when the selected game's scene fades. */
     struct widget viewport={.visible=true,.opacity=1,.w=1920,.h=1080};
-    struct widget app_scene={.app_scene=true,.scene_root=&viewport};
+    struct widget shell_viewport={.visible=true,.opacity=1,.w=1920,.h=1080};
+    struct widget shell_scene={.scene_root=&shell_viewport};
+    struct widget app_scene={.app_scene=true,.scene_root=&viewport,.super_scene=&shell_scene};
     common.super_scene=&app_scene;
     clear_tracked(&active);
     update_hook(NULL);
@@ -513,18 +515,25 @@ int main(void) {
     for (int j = 0; j < 14; j++)
         update_hook(NULL);
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
-           active.rendered == 1 && active.part_count == 14);
+           active.rendered == 1 && active.part_count == 13);
     panel = mono_gchandle_get_target(active.container);
-    assert(panel->parent == &viewport && panel->x == 100 && panel->y == 330 &&
-           panel->w == 1400 && panel->h == 460);
-    struct widget *dashboard_title = mono_gchandle_get_target(active.parts[4]);
-    assert(panel->x + dashboard_title->x > 130 && panel->y + dashboard_title->y > 440);
+    assert(panel->parent == &viewport && panel->x == DASHBOARD_X && panel->y == DASHBOARD_Y &&
+           panel->w == DASHBOARD_WIDTH && panel->h == DASHBOARD_HEIGHT);
+    assert(!shell_viewport.child);
+    assert(panel->x > 675 && panel->x + panel->w < viewport.w &&
+           panel->y + panel->h < 720);
+    for (unsigned i = 0; i < active.part_count; i++) {
+        struct widget *part = mono_gchandle_get_target(active.parts[i]);
+        assert(part->x >= 0 && part->y >= 0 &&
+               part->x + part->w <= panel->w &&
+               part->y + part->h <= panel->h);
+    }
     assert(!loading_pill_active);
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[0]))->text,
-                   "QuestLamp"));
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[4]))->text,
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[2]))->text,
+                   "CONTINUE PLAYING"));
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[3]))->text,
                    "Sackboy™: A Big Adventure"));
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[11]))->text,
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[10]))->text,
                    "Deleted Game  |  Played 2h 00m"));
     title.text = games[0].title;
     text_hook(title_node, &title);

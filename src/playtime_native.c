@@ -602,25 +602,27 @@ static void release_anchors(struct tracked *t) {
     release(t->origin_root);
     t->origin_root = 0;
 }
-/* Dashboard uses the highest usable scene root; cards retain the AppScene host. */
-static uint32_t screen_host_at(void *scene, int topmost) {
+#define DASHBOARD_X 760.0f
+#define DASHBOARD_Y 350.0f
+#define DASHBOARD_WIDTH 1120.0f
+#define DASHBOARD_HEIGHT 335.0f
+/* Attach overlays to the active AppScene, outside its React-managed subtree. */
+static uint32_t screen_host(void *scene) {
     uint32_t handle = retain(scene), host = 0;
     for (unsigned depth = 0; handle && depth < 8; depth++) {
         scene = mono_gchandle_get_target(handle);
         Class *klass = mono_object_get_class(scene);
         const char *name = mono_class_get_name(klass);
-        if (topmost || (name && !strcmp(name, "AppScene"))) {
+        if (name && !strcmp(name, "AppScene")) {
             void *root = NULL;
             Method *getter = method_inherited(klass, "get_RootWidget", 0);
             if (getter && call(getter, scene, NULL, &root) && root && !is_disposed(root)) {
                 name = mono_class_get_name(mono_object_get_class(root));
                 if (name && !strstr(name, "React")) {
-                    release(host);
                     host = retain(root);
                 }
             }
-            if (!topmost)
-                break;
+            break;
         }
         void *next = NULL;
         Method *getter = method_inherited(klass, "get_SuperScene", 0);
@@ -632,7 +634,6 @@ static uint32_t screen_host_at(void *scene, int topmost) {
     release(handle);
     return host;
 }
-static uint32_t screen_host(void *scene) { return screen_host_at(scene, 0); }
 static void remove_annotation(struct tracked *t) {
     void *container = t->container ? mono_gchandle_get_target(t->container) : NULL;
     void *label = t->annotation ? mono_gchandle_get_target(t->annotation) : NULL;
@@ -673,7 +674,8 @@ static void remove_annotation(struct tracked *t) {
 }
 /* Never append untagged widgets beneath a React-managed view: React's next
  * recursive child traversal expects every descendant to have a registered tag.
- * The native Scene root is a sibling host outside the React content subtree. */
+ * Prefer the active AppScene root so ShellUI-level controls remain outside the
+ * overlay's stacking context. */
 static int capture_anchors(struct tracked *t, void *source) {
     release_anchors(t);
     void *scene = NULL, *root = NULL;
@@ -684,7 +686,7 @@ static int capture_anchors(struct tracked *t, void *source) {
         return 0;
     int ok = call(get_scene_root, scene, NULL, &root) && root && !is_disposed(root);
     uint32_t root_handle = ok ? retain(root) : 0;
-    uint32_t host_handle = root_handle ? screen_host_at(scene, is_dashboard(t->index)) : 0;
+    uint32_t host_handle = root_handle ? screen_host(scene) : 0;
     release(scene_handle);
     if (!root_handle)
         return 0;
@@ -758,7 +760,7 @@ static int position_container(struct tracked *t) {
             return 0;
     }
 
-    /* Stable top-right positioning. */
+    /* Game cards stay at top right; the dashboard uses the open right-side area. */
     const float right_margin = 104.0f;
     const float left_margin = 24.0f;
     const float top_margin = 120.0f;
@@ -778,8 +780,8 @@ static int position_container(struct tracked *t) {
         target_y = bottom_margin;
 
     if (dashboard) {
-        x = 100.0f;
-        target_y = 330.0f;
+        x = DASHBOARD_X;
+        target_y = DASHBOARD_Y;
     }
 
     if (native_x(container) != x)
@@ -1035,31 +1037,28 @@ static int build_card(struct tracked *t, void *container, const struct card_data
 #undef BOX_AT
 }
 #define DASHBOARD_LINES 11
-#define DASHBOARD_WIDTH 1400.0f
-#define DASHBOARD_HEIGHT 460.0f
 static char dashboard_text[DASHBOARD_LINES][160] = {
     "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " ",
     "RECENTLY DELETED", "No deleted games in history", " ", " "};
 
 static int build_dashboard(struct tracked *t, void *container) {
     static const float x[DASHBOARD_LINES] = {
-        40, 40, 40, 40, 40, 40, 40, 720, 720, 720, 720};
+        32, 32, 32, 32, 32, 32, 32, 560, 560, 560, 560};
     static const float y[DASHBOARD_LINES] = {
-        86, 120, 174, 248, 286, 328, 370, 248, 286, 328, 370};
+        26, 58, 104, 160, 194, 230, 266, 160, 194, 230, 266};
     static const float width[DASHBOARD_LINES] = {
-        1280, 1280, 1280, 570, 570, 570, 570, 570, 570, 570, 570};
-    static const int size[DASHBOARD_LINES] = {18, 36, 22, 18, 22, 22, 22, 18, 22, 22, 22};
+        1040, 1040, 1040, 460, 460, 460, 460, 500, 500, 500, 500};
+    static const int size[DASHBOARD_LINES] = {16, 30, 18, 16, 18, 18, 18, 16, 18, 18, 18};
     char lines[DASHBOARD_LINES][160];
     pthread_mutex_lock(&cache_mutex);
     memcpy(lines, dashboard_text, sizeof lines);
     pthread_mutex_unlock(&cache_mutex);
-    float backdrop[4] = {0.035f, 0.047f, 0.063f, 0.78f};
+    float backdrop[4] = {0.035f, 0.047f, 0.063f, 1.0f};
     void *backdrop_args[] = {backdrop};
     if (!call(set_background, container, backdrop_args, NULL) ||
-        !set_float(set_radius, container, 20.0f) ||
-        !card_part(t, container, "QuestLamp", 40, 24, 700, 48, 28, card_accent) ||
-        !card_part(t, container, NULL, 40, 224, 1280, 1, 0, card_rule) ||
-        !card_part(t, container, NULL, 680, 248, 1, 190, 0, card_rule))
+        !set_float(set_radius, container, 18.0f) ||
+        !card_part(t, container, NULL, 32, 136, 1040, 1, 0, card_rule) ||
+        !card_part(t, container, NULL, 536, 160, 1, 142, 0, card_rule))
         return 0;
     for (int i = 0; i < DASHBOARD_LINES; i++) {
         const float *color = i == 0 || i == 3 || i == 7 ? card_accent :
