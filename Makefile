@@ -33,12 +33,17 @@ deploy: build/questlamp.elf
 	python3 tools/snapshot_symbols.py
 
 HOST_CC ?= cc
-test: build/test-rest build/test-hltb build/test-storage build/test-runtime build/test-http
+HOST_CXX ?= c++
+test: build/test-rest build/test-hltb build/test-storage build/test-runtime build/test-http build/test-injector-state
 	./build/test-rest
 	./build/test-hltb
 	./build/test-storage
 	./build/test-runtime
 	./build/test-http
+	./build/test-injector-state
+
+build/test-injector-state: tests/test_injector_state.cpp third_party/overlay-loader/stable_shellui_injector.hpp | build
+	$(HOST_CXX) -std=c++20 -Wall -Wextra -Werror -o $@ $<
 build/test-hltb: tests/test_hltb.c src/hltb.c third_party/cJSON/cJSON.c src/hltb.h
 	mkdir -p build
 	$(HOST_CC) -Wno-deprecated-declarations -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -Ithird_party/cJSON -o $@ $(filter %.c,$^)

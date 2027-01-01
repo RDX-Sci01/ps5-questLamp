@@ -245,36 +245,29 @@ int main(void) {
     fail_method=SUPER_SCENE;
     assert(!screen_host(scenes));
     assert(!fail_method && !live_handles && !handle_count);
-    unsigned startup_objects = object_count;
     text_hook(node,&source);
     update_hook(NULL);
-    assert(startup_pill.rendered==1 && startup_pill.index==STARTUP_PILL_INDEX);
-    assert(object_count==startup_objects+2 && common.child);
-    assert(((struct widget *)mono_gchandle_get_target(startup_pill.annotation))->text &&
-           !strcmp(((struct widget *)mono_gchandle_get_target(startup_pill.annotation))->text,
-                   "QuestLamp loading..."));
-    struct widget *pill=mono_gchandle_get_target(startup_pill.container);
-    assert(pill->w==570.0f && pill->x==1246.0f && pill->y==120.0f && pill->visible);
+    assert(!loading_pill_active && !loading_pill.rendered && !common.child);
     atomic_store(&cache[0].state,1); /* Selected game data is still loading. */
     title.text="Game A";
     text_hook(title_node,&title); text_hook(node,&source); update_hook(NULL);
-    assert(selected_index==0 && active.source && active.rendered==0 && startup_pill_active);
+    assert(selected_index==0 && active.source && active.rendered==0 && loading_pill_active);
     assert(loading_pill_game_index==0);
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(startup_pill.annotation))->text,
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(loading_pill.annotation))->text,
                    "Loading game info..."));
     atomic_store(&cache[0].state,2);
     update_hook(NULL);
-    assert(active.rendered==1 && !startup_pill_active && startup_finished);
+    assert(active.rendered==1 && !loading_pill_active);
     atomic_store(&cache[1].state,1);
     title.text="Game B";
     text_hook(title_node,&title); text_hook(node,&source); update_hook(NULL);
-    assert(active.index==1 && active.rendered==0 && startup_pill_active);
+    assert(active.index==1 && active.rendered==0 && loading_pill_active);
     assert(loading_pill_game_index==1);
-    pill=mono_gchandle_get_target(startup_pill.container);
+    struct widget *pill=mono_gchandle_get_target(loading_pill.container);
     assert(pill->w==570.0f && pill->x==1246.0f && pill->y==120.0f);
     atomic_store(&cache[1].state,2);
     update_hook(NULL);
-    assert(active.rendered==1 && !startup_pill_active);
+    assert(active.rendered==1 && !loading_pill_active);
     title.text="Game A";
     text_hook(title_node,&title); text_hook(node,&source); update_hook(NULL);
     for (unsigned i=0;i<2000;i++) {
@@ -283,7 +276,7 @@ int main(void) {
         for(int j=0;j<50;j++) text_hook(node,&source);
         update_hook(NULL);
         if (i==0)
-            assert(!startup_pill.rendered && startup_finished);
+            assert(!loading_pill.rendered);
         assert(active.source && active.index==(int)(i%2) && active.rendered==1);
         assert(handle_count==live_handles && active.part_count==20);
         unsigned made=panels_created;
@@ -293,8 +286,8 @@ int main(void) {
         assert(active.panel_height > 319.1f && active.panel_height < 319.3f); /* Identical refresh retains the resized panel. */
         if(i%100==0) { pthread_t t; assert(!pthread_create(&t,NULL,foreign,NULL)); pthread_join(t,NULL); }
     }
-    assert(panels_created==2005 && panels_removed==2004 && events_coalesced==100000);
-    assert(peak_handles<128 && object_count==2000u*21u+48);
+    assert(panels_created==2004 && panels_removed==2003 && events_coalesced==100000);
+    assert(peak_handles<128 && object_count==2000u*21u+46);
     /* A new title with no played-time event must immediately release the old tree. */
     title.text="Game A"; text_hook(title_node,&title); update_hook(NULL);
     assert(!active.source && live_handles==3);
@@ -447,8 +440,8 @@ int main(void) {
     assert(atomic_load(&cache[2].state) == 4 &&
            !strcmp(cache[2].label,
                    "Main Story: N/A\nMain + Extra: N/A\nCompletionist: N/A"));
-    assert(startup_pill_active && loading_pill_game_index == 2);
-    pill = mono_gchandle_get_target(startup_pill.container);
+    assert(loading_pill_active && loading_pill_game_index == 2);
+    pill = mono_gchandle_get_target(loading_pill.container);
     assert(pill->x == 1246.0f && pill->y == 120.0f);
     assert(active.part_count == 20);
     panel = mono_gchandle_get_target(active.container);
@@ -457,7 +450,7 @@ int main(void) {
     cache_unavailable(2, 1234);
     assert(atomic_load(&cache[2].state) == 3 && atomic_load(&cache[2].retry_after) == 1234);
     update_hook(NULL);
-    assert(!startup_pill_active && active.rendered == 1);
+    assert(!loading_pill_active && active.rendered == 1);
     /* Switching from a text-matched game to a logo game in the same scene switches cleanly,
      * and hidden old ReactImageBox siblings are skipped in favor of visible ones. */
     title.text = games[0].title;

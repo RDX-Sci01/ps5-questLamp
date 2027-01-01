@@ -22,8 +22,8 @@ Highlighting a game on the home screen shows:
 
 - HowLongToBeat estimates: Main Story, Main + Extra and Completionist.
 - Your own play time.
-- A loading pill aligned with the game card during startup and while the
-  selected game's uncached HLTB lookup is pending.
+- A loading pill aligned with the game card while the selected game's uncached
+  HLTB lookup is pending.
 - Trophies earned out of the total, with a progress bar. The percentage is
   weighted by trophy grade (bronze 15, silver 30, gold 90; platinum not
   counted), falling back to a simple count if grades cannot be read.

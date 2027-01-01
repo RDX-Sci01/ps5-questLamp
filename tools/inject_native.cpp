@@ -401,11 +401,10 @@ static bool native_handoff_paths_clear() {
 }
 
 /* One injection attempt for a newly discovered ShellUI PID. */
-/* Set when the attach was refused: ShellUI is untouched, so retrying is safe. */
-static bool attach_refused;
+static bool injection_retry_safe;
 
 static bool install_for_shellui(pid_t pid) {
-    attach_refused = false;
+    injection_retry_safe = false;
     if (!native_handoff_paths_clear()) {
         supervisor_log("refusing injection because handoff/recovery files remain for PID=%d\n",
                        pid);
@@ -416,19 +415,27 @@ static bool install_for_shellui(pid_t pid) {
     auto r = common_fps::ps5::inject_shellui_stable(
         pid, shell_native_blob, sizeof shell_native_blob);
 
-    supervisor_log("inject pid=%d attach=%d mapped=%d imports=%u unresolved=%u first=%s "
-                   "thread=%d detach=%d auth-restored=%d\n",
-                   pid, r.attached, r.elf_loaded, r.imports_resolved, r.imports_unresolved,
-                   r.first_unresolved ? r.first_unresolved : "-", r.pthread_create_ok, r.detached,
-                   r.auth_restored);
+    injection_retry_safe =
+        common_fps::ps5::stable_injection_retry_safe(r);
+    supervisor_log("inject pid=%d failure=%s attach=%d pthread-resolved=%d mapped=%d "
+                   "imports=%u unresolved=%u first=%s pthread-ok=%d pthread-rc=%d "
+                   "detach=%d auth-restored=%d retry-safe=%d\n",
+                   pid,
+                   common_fps::ps5::stable_injection_failure_name(r.failure),
+                   r.attached, r.pthread_create_resolved, r.elf_loaded,
+                   r.imports_resolved, r.imports_unresolved,
+                   r.first_unresolved ? r.first_unresolved : "-",
+                   r.pthread_create_ok, r.pthread_create_rc, r.detached,
+                   r.auth_restored, injection_retry_safe);
     if (!r.attached) {
-        attach_refused = true;
         supervisor_log("attach refused for pid=%d errno=%d (%s)\n", pid, r.attach_errno,
                        std::strerror(r.attach_errno));
         return false;
     }
-    if (!r.pthread_create_ok) {
-        supervisor_log("inject thread creation failed for pid=%d\n", pid);
+    if (r.failure != common_fps::ps5::StableInjectionFailure::None ||
+        !r.pthread_create_ok || !r.detached || !r.auth_restored) {
+        supervisor_log("injection failed for pid=%d at stage=%s\n", pid,
+                       common_fps::ps5::stable_injection_failure_name(r.failure));
         return false;
     }
 
@@ -518,7 +525,7 @@ static int run_shellui_supervisor() {
     pid_t active_pid = 0;
     bool attempted = false;
     bool installed = false;
-    unsigned refusals = 0;
+    unsigned safe_failures = 0;
     struct hltb_rest rest{};
 
     supervisor_log("supervisor started; process pid=%d\n", getpid());
@@ -565,7 +572,7 @@ static int run_shellui_supervisor() {
             active_pid = current_pid;
             attempted = false;
             installed = false;
-            refusals = 0;
+            safe_failures = 0;
             supervisor_log("discovered ShellUI pid=%d\n", active_pid);
         }
 
@@ -583,14 +590,16 @@ static int run_shellui_supervisor() {
                 continue;
             }
 #endif
-            /* Never repeatedly inject into a PID after a partial/failed attempt. */
+            /* Retry only failures known to precede target modification. */
             attempted = true;
             installed = install_for_shellui(active_pid);
-            if (!installed && attach_refused) {
+            if (!installed && injection_retry_safe) {
                 attempted = false;
-                if (++refusals == 6)
-                    notify("QuestLamp cannot attach to ShellUI yet. Still retrying.");
-                sleep(refusals < 6 ? 10 : 60);
+                if (++safe_failures == 6)
+                    notify("QuestLamp cannot initialize ShellUI yet. Still retrying.");
+                supervisor_log("safe retry for ShellUI pid=%d failures=%u\n",
+                               active_pid, safe_failures);
+                sleep(safe_failures < 6 ? 10 : 60);
                 continue;
             }
             notify(installed ? "QuestLamp loaded"
