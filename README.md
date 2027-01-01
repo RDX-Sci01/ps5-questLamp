@@ -54,11 +54,17 @@ read-only dashboard with:
 - **Almost There**: up to three installed games with earned trophies, ranked by
   trophy progress; completed games and games with no earned trophies are
   omitted.
+- **Recently Deleted**: up to three previously played titles no longer marked
+  installed in the console's home-screen database, ordered by most recent play
+  and shown with their recorded playtime.
 
 The dashboard reads the local playtime and trophy exports; it does not make
-network requests. Missing local data is shown as unavailable or "No data yet."
-Highlighting another game dismisses the panel. The dashboard tile's launch
-behavior is still a placeholder and must not be tested by launching it.
+network requests. Deleted-game history is shown only when the app database
+provides a title name and install status; otherwise the section says it is
+unavailable rather than guessing from leftover metadata. Missing local data is
+shown as unavailable or "No data yet." Highlighting another game dismisses the
+panel. The dashboard tile's launch behavior is still a placeholder and must not
+be tested by launching it.
 
 ### Game catalog and statistics
 
@@ -184,11 +190,12 @@ in ShellUI until then, and a second copy of the payload will not start.
 
 Send `build/install-tile.elf` to the payload loader once, restart the console,
 then load `build/questlamp.elf` and highlight the QuestLamp tile. Confirm that
-the dashboard appears with local game and trophy data, dismisses when another
-game is highlighted, and still works after Rest Mode and wake. Do not launch
-the tile; its deep link is intentionally a placeholder and launch behavior is
-not validated. Console validation is still required for this phase. The
-installer refuses to overwrite an existing app directory or dashboard ID file.
+the dashboard appears with local game, trophy, and any available deleted-game
+history, dismisses when another game is highlighted, and still works after Rest
+Mode and wake. Do not launch the tile; its deep link is intentionally a
+placeholder and launch behavior is not validated. Console validation is still
+required for this phase. The installer refuses to overwrite an existing app
+directory or dashboard ID file.
 
 ### Payload Manager
 

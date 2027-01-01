@@ -3,6 +3,7 @@
 #include "mystats.h"
 #include "sqlite3.h"
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -12,6 +13,22 @@
 
 static int put_fails, put_errno;
 static char put_first[32];
+#define APPDB_TITLE_MAX 512
+#define DELETED_GAME_MAX 3
+struct appdb_title {
+    char id[10];
+    char title[128];
+    int installed;
+};
+struct deleted_game {
+    char id[10];
+    char title[128];
+    char date[32];
+    unsigned played_minutes;
+};
+static struct appdb_title appdb_titles[APPDB_TITLE_MAX];
+static size_t appdb_title_count;
+static int appdb_status_available;
 
 static void failed(const char *id, int step) {
     if (!put_fails++) {
@@ -50,14 +67,75 @@ static void flush_all(void) {
         failed("file", 3);
 }
 
-static int usable(const char *id, long long sec) {
-    if (!id || strlen(id) != 9 || sec < 60 ||
+static int valid_title_id(const char *id) {
+    if (!id || strlen(id) != 9 ||
         (strncmp(id, "PPSA", 4) && strncmp(id, "CUSA", 4)))
         return 0;
     for (size_t i = 4; i < 9; i++)
         if (id[i] < '0' || id[i] > '9')
             return 0;
     return 1;
+}
+
+static int usable(const char *id, long long sec) {
+    return sec >= 60 && valid_title_id(id);
+}
+
+static void remember_appdb_title(const char *id, const char *title, int installed) {
+    if (!valid_title_id(id))
+        return;
+    size_t i = 0;
+    while (i < appdb_title_count && strcmp(appdb_titles[i].id, id))
+        i++;
+    if (i == appdb_title_count) {
+        if (appdb_title_count == APPDB_TITLE_MAX)
+            return;
+        snprintf(appdb_titles[i].id, sizeof appdb_titles[i].id, "%s", id);
+        appdb_title_count++;
+    }
+    if (!appdb_titles[i].title[0] && title) {
+        size_t n = 0;
+        for (const unsigned char *p = (const unsigned char *)title;
+             *p && n + 1 < sizeof appdb_titles[i].title; p++)
+            if (*p >= 32 && *p != 127)
+                appdb_titles[i].title[n++] = (char)*p;
+        appdb_titles[i].title[n] = 0;
+    }
+    appdb_titles[i].installed |= installed;
+}
+
+static const struct appdb_title *find_appdb_title(const char *id) {
+    for (size_t i = 0; i < appdb_title_count; i++)
+        if (!strcmp(appdb_titles[i].id, id))
+            return &appdb_titles[i];
+    return NULL;
+}
+
+static void add_deleted(struct deleted_game games[DELETED_GAME_MAX], unsigned *count,
+                        const char *id, const char *title, const char *date, long long seconds) {
+    if (!title || !*title || !date || !*date)
+        return;
+    for (unsigned i = 0; i < *count; i++) {
+        if (strcmp(games[i].id, id))
+            continue;
+        if (strcmp(date, games[i].date) <= 0)
+            return;
+        memmove(&games[i], &games[i + 1], (*count - i - 1) * sizeof games[0]);
+        (*count)--;
+        break;
+    }
+    unsigned at = 0;
+    while (at < *count && strcmp(date, games[at].date) <= 0)
+        at++;
+    if (at >= DELETED_GAME_MAX)
+        return;
+    if (*count < DELETED_GAME_MAX)
+        (*count)++;
+    memmove(&games[at + 1], &games[at], (*count - at - 1) * sizeof games[0]);
+    snprintf(games[at].id, sizeof games[at].id, "%s", id);
+    snprintf(games[at].title, sizeof games[at].title, "%s", title);
+    snprintf(games[at].date, sizeof games[at].date, "%.31s", date);
+    games[at].played_minutes = seconds / 60 > UINT_MAX ? UINT_MAX : (unsigned)(seconds / 60);
 }
 
 static void add_recent(char ids[2][10], char dates[2][32], const char *id, const char *date) {
@@ -149,6 +227,26 @@ static int from_appdb(char *why, size_t cap) {
                 snprintf(why, cap, "%s", sqlite3_errmsg(db));
             sqlite3_finalize(q);
             q = NULL;
+            sql_len = snprintf(sql, sizeof sql,
+                               "SELECT titleId, titleName, installStatus FROM \"%s\"", name);
+            if (sql_len >= 0 && (size_t)sql_len < sizeof sql &&
+                sqlite3_prepare_v2(db, sql, -1, &q, NULL) == SQLITE_OK) {
+                appdb_status_available = 1;
+                int title_step;
+                while ((title_step = sqlite3_step(q)) == SQLITE_ROW) {
+                    if (sqlite3_column_type(q, 2) == SQLITE_NULL)
+                        continue;
+                    const char *id = (const char *)sqlite3_column_text(q, 0);
+                    const char *title = (const char *)sqlite3_column_text(q, 1);
+                    /* app.db uses installStatus 2 for installed titles. */
+                    int installed = sqlite3_column_int(q, 2) == 2;
+                    remember_appdb_title(id, title, installed);
+                }
+                if (title_step != SQLITE_DONE && !why[0])
+                    snprintf(why, cap, "%s", sqlite3_errmsg(db));
+                sqlite3_finalize(q);
+                q = NULL;
+            }
         }
         if (table_step != SQLITE_DONE)
             snprintf(why, cap, "%s", sqlite3_errmsg(db));
@@ -170,9 +268,14 @@ int hltb_mystats_export(char *why, size_t cap) {
     sqlite3_stmt *q = NULL;
     char app[160] = {0}, journal[200] = {0};
     char recent_ids[2][10] = {{0}}, recent_dates[2][32] = {{0}};
+    struct deleted_game deleted[DELETED_GAME_MAX] = {0};
+    unsigned deleted_count = 0;
     int written = 0, rows = 0, rc = 0;
     put_fails = put_errno = 0;
     put_first[0] = 0;
+    appdb_title_count = 0;
+    appdb_status_available = 0;
+    memset(appdb_titles, 0, sizeof appdb_titles);
     all_used = 0;
     all[0] = 0;
     int base = from_appdb(app, sizeof app);
@@ -195,6 +298,9 @@ int hltb_mystats_export(char *why, size_t cap) {
             if (!usable(id, sec))
                 continue;
             add_recent(recent_ids, recent_dates, id, last);
+            const struct appdb_title *title = find_appdb_title(id);
+            if (appdb_status_available && title && title->title[0] && !title->installed)
+                add_deleted(deleted, &deleted_count, id, title->title, last, sec);
             rows++;
             const char *first = (const char *)sqlite3_column_text(q, 4);
             long long week = sqlite3_column_int64(q, 5), avg = sec / (sessions > 0 ? sessions : 1);
@@ -215,12 +321,29 @@ int hltb_mystats_export(char *why, size_t cap) {
             snprintf(recent, sizeof recent, "%s", recent_ids[0]);
         (void)put("_RECENT", recent);
     }
+    if (appdb_status_available && rc == SQLITE_DONE) {
+        char deleted_text[DELETED_GAME_MAX * 180] = {0};
+        size_t used = 0;
+        for (unsigned i = 0; i < deleted_count; i++) {
+            int n = snprintf(deleted_text + used, sizeof deleted_text - used, "%s%s\t%u\t%s",
+                             i ? "\n" : "", deleted[i].id, deleted[i].played_minutes,
+                             deleted[i].title);
+            if (n < 0 || (size_t)n >= sizeof deleted_text - used) {
+                deleted_text[0] = 0;
+                break;
+            }
+            used += (size_t)n;
+        }
+        (void)put("_DELETED", deleted_text);
+    }
     snprintf(journal, sizeof journal, "rc=%d rows=%d %s", rc, rows,
              rc == SQLITE_DONE ? "ok" : sqlite3_errmsg(db));
     sqlite3_finalize(q);
     sqlite3_close(db);
     flush_all();
-    snprintf(why, cap, "appdb=%d (%s) journal=%d (%s) savefail=%d errno=%d first=%s", base, app,
-             written, journal, put_fails, put_errno, put_first);
+    snprintf(why, cap, "appdb=%d (%s) journal=%d (%s) deleted=%u metadata=%d "
+                       "savefail=%d errno=%d first=%s",
+             base, app, written, journal, deleted_count, appdb_status_available, put_fails,
+             put_errno, put_first);
     return base + written;
 }

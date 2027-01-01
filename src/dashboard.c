@@ -54,6 +54,51 @@ static int usable(const char *id, const char *skip_id, int (*known)(const char *
     return (!skip_id || strcmp(id, skip_id)) && known && known(id);
 }
 
+static int is_deleted(const struct hltb_dashboard *d, const char *id) {
+    for (unsigned i = 0; i < d->deleted_count; i++)
+        if (!strcmp(d->deleted[i].id, id))
+            return 1;
+    return 0;
+}
+
+static void read_deleted(const char *stats, const char *skip_id, struct hltb_dashboard *out) {
+    const char *end = NULL;
+    const char *at = record(stats, "_DELETED", &end);
+    if (!at)
+        return;
+    out->deleted_known = 1;
+    while (at < end && out->deleted_count < HLTB_DELETED_MAX) {
+        const char *line_end = memchr(at, '\n', (size_t)(end - at));
+        const char *stop = line_end ? line_end : end;
+        const char *id_end = memchr(at, '\t', (size_t)(stop - at));
+        const char *minutes_end =
+            id_end ? memchr(id_end + 1, '\t', (size_t)(stop - id_end - 1)) : NULL;
+        if (id_end && minutes_end && valid_id(at, (size_t)(id_end - at))) {
+            char id[10];
+            memcpy(id, at, 9);
+            id[9] = 0;
+            const char *minutes = id_end + 1;
+            unsigned played;
+            size_t title_len = (size_t)(stop - minutes_end - 1);
+            const char *title = minutes_end + 1;
+            if (title_len && title[title_len - 1] == '\r')
+                title_len--;
+            if ((!skip_id || strcmp(id, skip_id)) && !is_deleted(out, id) &&
+                read_uint(&minutes, minutes_end, &played) && minutes == minutes_end &&
+                title_len && title_len < sizeof out->deleted[0].title) {
+                unsigned i = out->deleted_count++;
+                memcpy(out->deleted[i].id, id, sizeof id);
+                memcpy(out->deleted[i].title, title, title_len);
+                out->deleted[i].title[title_len] = 0;
+                out->deleted[i].played_minutes = played;
+            }
+        }
+        if (!line_end)
+            break;
+        at = line_end + 1;
+    }
+}
+
 static int played_minutes(const char *body, const char *end, unsigned *minutes) {
     static const char prefix[] = "You: ";
     if ((size_t)(end - body) < sizeof prefix - 1 ||
@@ -135,6 +180,7 @@ void hltb_dashboard_parse(const char *stats, const char *trophies, const char *s
     if (!out)
         return;
     memset(out, 0, sizeof *out);
+    read_deleted(stats, skip_id, out);
 
     const char *recent_end = NULL;
     const char *at = record(stats, "_RECENT", &recent_end);
@@ -148,7 +194,7 @@ void hltb_dashboard_parse(const char *stats, const char *trophies, const char *s
             char id[10];
             memcpy(id, at, 9);
             id[9] = 0;
-            if (usable(id, skip_id, known)) {
+            if (usable(id, skip_id, known) && !is_deleted(out, id)) {
                 memcpy(out->recent, id, sizeof out->recent);
                 const char *body_end = NULL;
                 const char *body = record(stats, id, &body_end);
@@ -184,7 +230,7 @@ void hltb_dashboard_parse(const char *stats, const char *trophies, const char *s
             memcpy(id, at + 1, 9);
             id[9] = 0;
             unsigned earned, total, percent;
-            if (usable(id, skip_id, known) &&
+            if (usable(id, skip_id, known) && !is_deleted(out, id) &&
                 trophy_values(body, end, &earned, &total, &percent))
                 rank(out, id, percent, earned, total);
         }

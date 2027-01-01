@@ -1034,15 +1034,16 @@ static int build_card(struct tracked *t, void *container, const struct card_data
 #undef TEXT_AT
 #undef BOX_AT
 }
-#define DASHBOARD_LINES 7
+#define DASHBOARD_LINES 11
 #define DASHBOARD_WIDTH 1920.0f
 #define DASHBOARD_HEIGHT 960.0f
 static char dashboard_text[DASHBOARD_LINES][160] = {
-    "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " "};
+    "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " ",
+    "RECENTLY DELETED", "No deleted games in history", " ", " "};
 
 static int build_dashboard(struct tracked *t, void *container) {
-    static const float y[DASHBOARD_LINES] = {84, 120, 174, 270, 308, 356, 404};
-    static const int size[DASHBOARD_LINES] = {19, 34, 27, 19, 27, 27, 27};
+    static const float y[DASHBOARD_LINES] = {84, 120, 174, 260, 298, 342, 386, 468, 506, 550, 594};
+    static const int size[DASHBOARD_LINES] = {19, 34, 27, 19, 27, 27, 27, 19, 27, 27, 27};
     char lines[DASHBOARD_LINES][160];
     pthread_mutex_lock(&cache_mutex);
     memcpy(lines, dashboard_text, sizeof lines);
@@ -1053,7 +1054,8 @@ static int build_dashboard(struct tracked *t, void *container) {
         !card_part(t, container, "QuestLamp", 110, 20, 700, 54, 34, card_accent))
         return 0;
     for (int i = 0; i < DASHBOARD_LINES; i++) {
-        const float *color = i == 0 || i == 3 ? card_accent : i == 2 ? card_grey : card_white;
+        const float *color = i == 0 || i == 3 || i == 7 ? card_accent :
+                             i == 2 ? card_grey : card_white;
         if (!card_part(t, container, lines[i], 110, y[i], 1600, size[i] * 1.5f, size[i], color))
             return 0;
     }
@@ -1100,7 +1102,10 @@ static void refresh_dashboard(int tile) {
     hltb_dashboard_parse(stats, trophies, dashboard_id, installed_title, &data);
 
     char lines[DASHBOARD_LINES][160] = {
-        "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " "};
+        "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " ",
+        "RECENTLY DELETED", "No deleted games in history", " ", " "};
+    if (!data.deleted_known)
+        snprintf(lines[8], sizeof lines[8], "Deleted history unavailable");
     if (stats_status < 0) {
         snprintf(lines[1], sizeof lines[1], "Playtime data unavailable");
         snprintf(lines[2], sizeof lines[2], "Check hltb-native.log for details");
@@ -1130,6 +1135,10 @@ static void refresh_dashboard(int tile) {
     }
     if (trophies_status < 0 && !data.almost_count)
         snprintf(lines[4], sizeof lines[4], "Trophy data unavailable");
+    for (unsigned i = 0; i < data.deleted_count; i++)
+        snprintf(lines[8 + i], sizeof lines[8 + i], "%.125s  |  Played %uh %02um",
+                 data.deleted[i].title, data.deleted[i].played_minutes / 60,
+                 data.deleted[i].played_minutes % 60);
     for (unsigned i = 0; i < data.almost_count; i++) {
         int game = find_game_by_id(data.almost[i].id);
         if (game >= 0)

@@ -490,7 +490,8 @@ int main(void) {
     FILE *dashboard_stats = fopen(HLTB_STATS_DIR "/hltb-my-stats.txt", "w");
     assert(dashboard_stats);
     fputs("@PPSA00001\nYou: 12h 30m | 3 sessions\n@_RECENT\n"
-          "PPSA99777\nPPSA00001\n", dashboard_stats);
+          "PPSA99777\nPPSA00001\n@_DELETED\n"
+          "PPSA00003\t120\tDeleted Game\n", dashboard_stats);
     assert(!fclose(dashboard_stats));
     FILE *dashboard_trophies = fopen(HLTB_STATS_DIR "/hltb-my-trophy.txt", "w");
     assert(dashboard_trophies);
@@ -506,12 +507,13 @@ int main(void) {
            strstr(dashboard_text[4], "Samson - A Tyndalston Story"));
     assert(strstr(dashboard_text[5], "40%") &&
            strstr(dashboard_text[5], "Sackboy™: A Big Adventure"));
+    assert(!strcmp(dashboard_text[8], "Deleted Game  |  Played 2h 00m"));
     title.text = "QuestLamp";
     text_hook(title_node, &title);
     for (int j = 0; j < 14; j++)
         update_hook(NULL);
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
-           active.rendered == 1 && active.part_count == 8);
+           active.rendered == 1 && active.part_count == 12);
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->x == 0 && panel->y == 120 &&
            panel->w == 1920 && panel->h == 960);
@@ -520,6 +522,8 @@ int main(void) {
                    "QuestLamp"));
     assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[2]))->text,
                    "Sackboy™: A Big Adventure"));
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[9]))->text,
+                   "Deleted Game  |  Played 2h 00m"));
     title.text = games[0].title;
     text_hook(title_node, &title);
     for (int j = 0; j < 14; j++)
@@ -535,6 +539,7 @@ int main(void) {
     assert(!strcmp(dashboard_text[1], "Playtime data unavailable"));
     assert(!strcmp(dashboard_text[2], "Check hltb-native.log for details"));
     assert(!strcmp(dashboard_text[4], "Trophy data unavailable"));
+    assert(!strcmp(dashboard_text[8], "Deleted history unavailable"));
     assert(!rmdir(stats_path) && !rmdir(trophies_path));
     unlink(HLTB_DASHBOARD_FILE);
     /* Disable leaves zero handles and cleans up hub probe state. */
