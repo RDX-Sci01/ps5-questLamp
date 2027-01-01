@@ -73,6 +73,13 @@ static void log_event(const char *format, ...) {
 }
 
 static struct hltb_game games[HLTB_CATALOG_MAX];
+#ifndef HLTB_STATS_DIR
+#define HLTB_STATS_DIR "/system_tmp"
+#endif
+#ifndef HLTB_DASHBOARD_FILE
+#define HLTB_DASHBOARD_FILE "/user/hltb/dashboard-tile.txt"
+#endif
+static char dashboard_id[10];
 /* The worker only appends entries, then publishes the count; readers see whole entries. */
 static _Atomic size_t game_count;
 /* Set by the UI thread when a selected title is not in the catalog. */
@@ -203,6 +210,50 @@ static int find_game_by_id(const char *id) {
         if (!strcmp(games[i].id, id))
             return (int)i;
     return -1;
+}
+static int is_dashboard(int index) {
+    return dashboard_id[0] && index >= 0 && (size_t)index < HLTB_CATALOG_MAX &&
+           !strcmp(games[index].id, dashboard_id);
+}
+static int valid_title_id(const char *id) {
+    if (memcmp(id, "PPSA", 4) && memcmp(id, "CUSA", 4))
+        return 0;
+    for (unsigned i = 4; i < 9; i++)
+        if (id[i] < '0' || id[i] > '9')
+            return 0;
+    return id[9] == 0;
+}
+static void load_dashboard_tile(void) {
+    FILE *f = fopen(HLTB_DASHBOARD_FILE, "rb");
+    if (!f)
+        return;
+    char id[16] = {0};
+    size_t n = fread(id, 1, sizeof id, f);
+    int bad = ferror(f);
+    fclose(f);
+    if (n == 10 && id[9] == '\n')
+        id[9] = 0;
+    if (bad || (n != 9 && n != 10) || !valid_title_id(id)) {
+        log_event("dashboard tile ID file invalid\n");
+        return;
+    }
+    memcpy(dashboard_id, id, sizeof dashboard_id);
+    int index = find_game_by_id(dashboard_id);
+    size_t count = atomic_load_explicit(&game_count, memory_order_relaxed);
+    if (index < 0 && count < HLTB_CATALOG_MAX) {
+        index = (int)count++;
+        memset(&games[index], 0, sizeof games[index]);
+        snprintf(games[index].id, sizeof games[index].id, "%s", dashboard_id);
+        atomic_store_explicit(&game_count, count, memory_order_release);
+    }
+    if (index < 0) {
+        dashboard_id[0] = 0;
+        log_event("dashboard tile unavailable: catalog full\n");
+        return;
+    }
+    snprintf(games[index].title, sizeof games[index].title, "QuestLamp");
+    games[index].alias[0] = 0;
+    log_event("dashboard tile id=%s index=%d\n", dashboard_id, index);
 }
 static int extract_game_from_uri(const char *s, uint64_t *out_cid, char out_id[16]) {
     *out_cid = 0;
@@ -549,21 +600,25 @@ static void release_anchors(struct tracked *t) {
     release(t->origin_root);
     t->origin_root = 0;
 }
-static uint32_t screen_host(void *scene) {
+/* Dashboard uses the highest usable scene root; cards retain the AppScene host. */
+static uint32_t screen_host_at(void *scene, int topmost) {
     uint32_t handle = retain(scene), host = 0;
     for (unsigned depth = 0; handle && depth < 8; depth++) {
         scene = mono_gchandle_get_target(handle);
         Class *klass = mono_object_get_class(scene);
         const char *name = mono_class_get_name(klass);
-        if (name && !strcmp(name, "AppScene")) {
+        if (topmost || (name && !strcmp(name, "AppScene"))) {
             void *root = NULL;
             Method *getter = method_inherited(klass, "get_RootWidget", 0);
             if (getter && call(getter, scene, NULL, &root) && root && !is_disposed(root)) {
                 name = mono_class_get_name(mono_object_get_class(root));
-                if (name && !strstr(name, "React"))
+                if (name && !strstr(name, "React")) {
+                    release(host);
                     host = retain(root);
+                }
             }
-            break;
+            if (!topmost)
+                break;
         }
         void *next = NULL;
         Method *getter = method_inherited(klass, "get_SuperScene", 0);
@@ -575,6 +630,7 @@ static uint32_t screen_host(void *scene) {
     release(handle);
     return host;
 }
+static uint32_t screen_host(void *scene) { return screen_host_at(scene, 0); }
 static void remove_annotation(struct tracked *t) {
     void *container = t->container ? mono_gchandle_get_target(t->container) : NULL;
     void *label = t->annotation ? mono_gchandle_get_target(t->annotation) : NULL;
@@ -626,7 +682,7 @@ static int capture_anchors(struct tracked *t, void *source) {
         return 0;
     int ok = call(get_scene_root, scene, NULL, &root) && root && !is_disposed(root);
     uint32_t root_handle = ok ? retain(root) : 0;
-    uint32_t host_handle = root_handle ? screen_host(scene) : 0;
+    uint32_t host_handle = root_handle ? screen_host_at(scene, is_dashboard(t->index)) : 0;
     release(scene_handle);
     if (!root_handle)
         return 0;
@@ -685,6 +741,7 @@ static int position_container(struct tracked *t) {
         is_disposed(parent) || is_disposed(origin))
         return 0;
 
+    int dashboard = t->index != LOADING_PILL_INDEX && is_dashboard(t->index);
     if (t->index != LOADING_PILL_INDEX) {
         void *current = source, *control = NULL;
         for (unsigned n = 0; n < t->path_count; n++) {
@@ -718,6 +775,11 @@ static int position_container(struct tracked *t) {
         target_y + t->panel_height > parent_height - bottom_margin)
         target_y = bottom_margin;
 
+    if (dashboard) {
+        x = 0.0f;
+        target_y = 120.0f;
+    }
+
     if (native_x(container) != x)
         native_set_x(container, x);
 
@@ -746,6 +808,16 @@ static int position_container(struct tracked *t) {
     if (native_opacity(container) != 1.0f)
         native_set_opacity(container, 1.0f);
 
+    if (dashboard && t->rendered > 0 && widget_next_sibling) {
+        void *next = NULL;
+        if (call(widget_next_sibling, container, NULL, &next) && next) {
+            void *args[] = {container};
+            if (!call(remove_child, container, NULL, NULL) ||
+                !call(append_child, parent, args, NULL))
+                return 0;
+        }
+    }
+
     return 1;
 }
 
@@ -766,9 +838,6 @@ static void clear_tracked(struct tracked *t) {
     memset(t, 0, sizeof *t);
 }
 /* ---- Stats card: a fixed 600 px layout made of native Panels and Labels. ---- */
-#ifndef HLTB_STATS_DIR
-#define HLTB_STATS_DIR "/system_tmp"
-#endif
 struct card_data {
     char hltb[3][16], you[24];
     unsigned earned, total, grade[4], percent;
@@ -963,6 +1032,41 @@ static int build_card(struct tracked *t, void *container, const struct card_data
 #undef TEXT_AT
 #undef BOX_AT
 }
+static int build_dashboard_placeholder(struct tracked *t, void *container) {
+    static const float white[4] = {1, 1, 1, 1};
+    if (t->part_count >= CARD_PARTS)
+        return 0;
+    void *label = mono_object_new(mono_domain_get(), label_class);
+    uint32_t handle = label ? retain(label) : 0;
+    if (!handle || !call(label_ctor, label, NULL, NULL)) {
+        release(handle);
+        return 0;
+    }
+    t->parts[t->part_count++] = handle;
+    void *text = mono_string_new(mono_domain_get(), "QuestLamp");
+    uint32_t text_handle = text ? retain(text) : 0;
+    int lines = 1;
+    bool fit = true;
+    void *text_args[] = {text}, *line_args[] = {&lines}, *fit_args[] = {&fit};
+    if (!text_handle || !label_style(mono_gchandle_get_target(t->title), label, 72, white) ||
+        !call(set_max_lines, label, line_args, NULL) ||
+        !call(fit_height, label, fit_args, NULL) ||
+        !call(label_text, label, text_args, NULL)) {
+        release(text_handle);
+        return 0;
+    }
+    release(text_handle);
+    float width = 0;
+    if (!metric_width(label, &width) || width <= 0 || width > 1700)
+        width = 600;
+    float label_width = width + 24.0f;
+    float x = (1920.0f - label_width) / 2.0f;
+    float y = (960.0f - 112.0f) / 2.0f;
+    void *args[] = {label};
+    return set_float(set_x, label, x) && set_float(set_y, label, y) &&
+           set_float(set_width, label, label_width) && set_float(set_height, label, 112.0f) &&
+           call(append_child, container, args, NULL);
+}
 static void render(struct tracked *t) {
     void *node = mono_gchandle_get_target(t->node);
     void *source = mono_gchandle_get_target(t->source);
@@ -1009,18 +1113,22 @@ static void render(struct tracked *t) {
             remove_annotation(t);
         return;
     }
+    int dashboard = is_dashboard(t->index);
     int state = atomic_load_explicit(&cache[t->index].state, memory_order_acquire);
-    if (t->rendered < 0 || (state != 2 && state != 3 && state != 4))
+    if (t->rendered < 0 || (!dashboard && state != 2 && state != 3 && state != 4))
         return;
     t->lines = 3;
     float height = 48.0f * 3;
     t->pad_left = t->pad_right = 22.8f;
     t->pad_top = t->pad_bottom = 12.35f;
     char metrics[640];
-    pthread_mutex_lock(&cache_mutex);
-    snprintf(metrics, sizeof metrics, "%s", cache[t->index].label);
-    pthread_mutex_unlock(&cache_mutex);
-    {
+    metrics[0] = 0;
+    if (!dashboard) {
+        pthread_mutex_lock(&cache_mutex);
+        snprintf(metrics, sizeof metrics, "%s", cache[t->index].label);
+        pthread_mutex_unlock(&cache_mutex);
+    }
+    if (!dashboard) {
         /* Append the player's own history and trophies, when the watcher has written them. */
         static const char *const kinds[] = {"stats", "trophy"};
         int extra = 0;
@@ -1059,10 +1167,10 @@ static void render(struct tracked *t) {
         }
         t->lines = 3 + extra;
     }
-    struct card_data card;
-    if (parse_card(metrics, &card)) {
-        t->panel_width = 570.0f;
-        t->panel_height = card.trophies ? 319.2f : 159.6f;
+    struct card_data card = {0};
+    if (dashboard || parse_card(metrics, &card)) {
+        t->panel_width = dashboard ? 1920.0f : 570.0f;
+        t->panel_height = dashboard ? 960.0f : card.trophies ? 319.2f : 159.6f;
         t->measure_ready = 1; /* Fixed size: nothing to measure later. */
         if (!capture_anchors(t, source))
             goto fail;
@@ -1074,15 +1182,22 @@ static void render(struct tracked *t) {
             goto fail;
         t->container_initialized = 1;
         void *args[] = {panel};
+        float background[4] = {0, 0, 0, 0.88f};
+        void *background_args[] = {background};
         if (!set_float(set_width, panel, t->panel_width) ||
-            !set_float(set_height, panel, t->panel_height) || !metrics_background(panel) ||
-            !build_card(t, panel, &card) || !position_container(t) ||
+            !set_float(set_height, panel, t->panel_height) ||
+            !(dashboard ? (call(set_background, panel, background_args, NULL) &&
+                           set_float(set_radius, panel, 0.0f))
+                        : metrics_background(panel)) ||
+            !(dashboard ? build_dashboard_placeholder(t, panel) : build_card(t, panel, &card)) ||
+            !position_container(t) ||
             !call(append_child, mono_gchandle_get_target(t->attach_parent), args, NULL))
             goto fail;
         t->rendered = 1;
         t->revision = revision;
         panels_created++;
-        log_event("rendered card title=%s parts=%u handles=%u\n", games[t->index].title,
+        log_event("rendered %s title=%s parts=%u handles=%u\n",
+                  dashboard ? "dashboard placeholder" : "card", games[t->index].title,
                   t->part_count, live_handles);
         return;
     }
@@ -1227,6 +1342,14 @@ static void update_game_loading_pill(void) {
             loading_pill_game_index = -1;
             loading_pill_attempted_index = -1;
         }
+        return;
+    }
+    if (is_dashboard(active.index)) {
+        if (loading_pill_active)
+            clear_tracked(&loading_pill);
+        loading_pill_active = 0;
+        loading_pill_game_index = -1;
+        loading_pill_attempted_index = -1;
         return;
     }
     int state = atomic_load_explicit(&cache[active.index].state, memory_order_acquire);
@@ -1602,6 +1725,7 @@ __attribute__((visibility("default"), noreturn)) void *elf_main(void *args) {
     game_count = hltb_catalog_read("/system_tmp/hltb-catalog.bin", games, HLTB_CATALOG_MAX);
     if (!game_count)
         game_count = hltb_catalog_load(games, HLTB_CATALOG_MAX);
+    load_dashboard_tile();
     Assembly *a = mono_domain_assembly_open(domain, "/system_ex/common_ex/lib/ReactNative.PUI.dll");
     Image *i = a ? mono_assembly_get_image(a) : NULL;
     Class *raw =
@@ -1724,7 +1848,8 @@ __attribute__((visibility("default"), noreturn)) void *elf_main(void *args) {
         /* Coalesce rapid navigation; one worker and at most one lookup in flight.
          * Stale entries (>=7 days) display immediately from cache, then refresh. */
         size_t total = atomic_load_explicit(&game_count, memory_order_acquire);
-        if (index >= 0 && (size_t)index < total && ++stable_ticks >= 3) {
+        if (index >= 0 && (size_t)index < total && !is_dashboard(index) &&
+            ++stable_ticks >= 3) {
             int cstate = atomic_load_explicit(&cache[index].state, memory_order_acquire);
             int need_load = cstate == 0 ||
                             (cstate == 4 && !paused) ||
