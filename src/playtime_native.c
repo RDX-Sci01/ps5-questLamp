@@ -778,8 +778,8 @@ static int position_container(struct tracked *t) {
         target_y = bottom_margin;
 
     if (dashboard) {
-        x = 0.0f;
-        target_y = 120.0f;
+        x = 100.0f;
+        target_y = 330.0f;
     }
 
     if (native_x(container) != x)
@@ -1035,30 +1035,31 @@ static int build_card(struct tracked *t, void *container, const struct card_data
 #undef BOX_AT
 }
 #define DASHBOARD_LINES 11
-#define DASHBOARD_WIDTH 1920.0f
-#define DASHBOARD_HEIGHT 960.0f
+#define DASHBOARD_WIDTH 1400.0f
+#define DASHBOARD_HEIGHT 460.0f
 static char dashboard_text[DASHBOARD_LINES][160] = {
     "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " ",
     "RECENTLY DELETED", "No deleted games in history", " ", " "};
 
 static int build_dashboard(struct tracked *t, void *container) {
     static const float x[DASHBOARD_LINES] = {
-        110, 110, 110, 110, 110, 110, 110, 1010, 1010, 1010, 1010};
+        40, 40, 40, 40, 40, 40, 40, 720, 720, 720, 720};
     static const float y[DASHBOARD_LINES] = {
-        104, 140, 202, 302, 346, 394, 442, 302, 346, 394, 442};
+        86, 120, 174, 248, 286, 328, 370, 248, 286, 328, 370};
     static const float width[DASHBOARD_LINES] = {
-        1680, 1680, 1680, 760, 760, 760, 760, 760, 760, 760, 760};
-    static const int size[DASHBOARD_LINES] = {18, 42, 24, 18, 24, 24, 24, 18, 24, 24, 24};
+        1280, 1280, 1280, 570, 570, 570, 570, 570, 570, 570, 570};
+    static const int size[DASHBOARD_LINES] = {18, 36, 22, 18, 22, 22, 22, 18, 22, 22, 22};
     char lines[DASHBOARD_LINES][160];
     pthread_mutex_lock(&cache_mutex);
     memcpy(lines, dashboard_text, sizeof lines);
     pthread_mutex_unlock(&cache_mutex);
-    float backdrop[4] = {0.035f, 0.047f, 0.063f, 0.96f};
+    float backdrop[4] = {0.035f, 0.047f, 0.063f, 0.78f};
     void *backdrop_args[] = {backdrop};
     if (!call(set_background, container, backdrop_args, NULL) ||
-        !card_part(t, container, "QuestLamp", 110, 24, 700, 48, 28, card_accent) ||
-        !card_part(t, container, NULL, 110, 270, 1680, 1, 0, card_rule) ||
-        !card_part(t, container, NULL, 950, 302, 1, 236, 0, card_rule))
+        !set_float(set_radius, container, 20.0f) ||
+        !card_part(t, container, "QuestLamp", 40, 24, 700, 48, 28, card_accent) ||
+        !card_part(t, container, NULL, 40, 224, 1280, 1, 0, card_rule) ||
+        !card_part(t, container, NULL, 680, 248, 1, 190, 0, card_rule))
         return 0;
     for (int i = 0; i < DASHBOARD_LINES; i++) {
         const float *color = i == 0 || i == 3 || i == 7 ? card_accent :

@@ -62,12 +62,14 @@ The dashboard reads the local playtime and trophy exports; it does not make
 network requests. Deleted-game history is shown only when the app database
 provides a title name and install status; otherwise the section says it is
 unavailable rather than guessing from leftover metadata. Missing local data is
-shown as unavailable or "No data yet." The screen gives the current game the
-full-width top section, with the two three-row lists balanced beneath it in
-separate columns. It uses a dark slate background, soft white and gray text,
-and teal section accents. Highlighting another game dismisses the panel. The
-dashboard tile's launch behavior is still a placeholder and must not be tested
-by launching it.
+shown as unavailable or "No data yet." The compact, translucent dashboard sits
+over the lower-left/center content area: Continue Playing spans its top, with
+the Almost There and Recently Deleted lists in columns beneath it. This leaves
+the navigation and tile rail above, and the lower-right status badges and
+bottom system cards outside the panel. It uses a dark slate background, soft
+white and gray text, and teal section accents. Highlighting another game
+dismisses the panel. The dashboard tile's launch behavior is still a
+placeholder and must not be tested by launching it.
 
 ### Game catalog and statistics
 

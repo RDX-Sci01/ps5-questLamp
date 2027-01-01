@@ -515,8 +515,10 @@ int main(void) {
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
            active.rendered == 1 && active.part_count == 14);
     panel = mono_gchandle_get_target(active.container);
-    assert(panel->parent == &viewport && panel->x == 0 && panel->y == 120 &&
-           panel->w == 1920 && panel->h == 960);
+    assert(panel->parent == &viewport && panel->x == 100 && panel->y == 330 &&
+           panel->w == 1400 && panel->h == 460);
+    struct widget *dashboard_title = mono_gchandle_get_target(active.parts[4]);
+    assert(panel->x + dashboard_title->x > 130 && panel->y + dashboard_title->y > 440);
     assert(!loading_pill_active);
     assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[0]))->text,
                    "QuestLamp"));
