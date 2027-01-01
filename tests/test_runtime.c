@@ -540,20 +540,22 @@ int main(void) {
     for (int j = 0; j < 14; j++)
         update_hook(NULL);
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
-           active.rendered == 1 && active.part_count == 13);
+           active.rendered == 1 && active.part_count == 14);
     put(title_node, test_off, "post-cover-concept-name");
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->x == DASHBOARD_X && panel->y == DASHBOARD_Y &&
            panel->w == DASHBOARD_WIDTH && panel->h == DASHBOARD_HEIGHT);
-    assert(panel->has_background && panel->background_rgba[0] == 0.035f &&
-           panel->background_rgba[1] == 0.047f &&
-           panel->background_rgba[2] == 0.063f &&
-           panel->background_rgba[3] == 1.0f);
-    assert(last_style_color[0] == 0.84f && last_style_color[1] == 0.88f &&
-           last_style_color[2] == 0.92f && last_style_color[3] == 1.0f);
+    assert(panel->has_background && panel->background_rgba[0] == 1.0f &&
+           panel->background_rgba[1] == 0.025f &&
+           panel->background_rgba[2] == 0.028f &&
+           panel->background_rgba[3] == 0.032f);
+    assert(last_style_color[0] == 1.0f && last_style_color[1] == 0.88f &&
+           last_style_color[2] == 0.84f && last_style_color[3] == 0.76f);
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[0]))->text,
+                   "QUESTLAMP"));
     assert(!shell_viewport.child);
-    assert(panel->x > 675 && panel->x + panel->w < viewport.w &&
-           panel->y + panel->h < 720);
+    assert(panel->x == 0.0f && panel->y == 0.0f &&
+           panel->w == viewport.w && panel->h == viewport.h);
     for (unsigned i = 0; i < active.part_count; i++) {
         struct widget *part = mono_gchandle_get_target(active.parts[i]);
         assert(part->x >= 0 && part->y >= 0 &&
@@ -561,11 +563,11 @@ int main(void) {
                part->y + part->h <= panel->h);
     }
     assert(!loading_pill_active);
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[2]))->text,
-                   "CONTINUE PLAYING"));
     assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[3]))->text,
+                   "CONTINUE PLAYING"));
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[4]))->text,
                    "Sackboy™: A Big Adventure"));
-    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[10]))->text,
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[11]))->text,
                    "Deleted Game  |  Played 2h 00m"));
     title.text = games[0].title;
     text_hook(title_node, &title);
@@ -583,6 +585,9 @@ int main(void) {
     assert(!strcmp(dashboard_text[2], "Check hltb-native.log for details"));
     assert(!strcmp(dashboard_text[4], "Trophy data unavailable"));
     assert(!strcmp(dashboard_text[8], "Deleted history unavailable"));
+    assert(!shell_viewport.child);
+    assert(panel->x > 675 && panel->x + panel->w < viewport.w &&
+           panel->y + panel->h < 720);
     assert(!rmdir(stats_path) && !rmdir(trophies_path));
     unlink(HLTB_DASHBOARD_FILE);
     /* Disable leaves zero handles and cleans up hub probe state. */

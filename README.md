@@ -62,16 +62,13 @@ The dashboard reads the local playtime and trophy exports; it does not make
 network requests. Deleted-game history is shown only when the app database
 provides a title name and install status; otherwise the section says it is
 unavailable rather than guessing from leftover metadata. Missing local data is
-shown as unavailable or "No data yet." The dashboard is a compact, solid card
-on the open right side of the game hub: Continue Playing spans the top, with
-Almost There and Recently Deleted in columns beneath it. Its 1120×335 bounds
-at (760,350) keep it to the right of the tile title, Friends Who Play panel,
-and game actions visible in the console layout. It attaches to the active
-AppScene rather than the outer ShellUI scene. The card uses a dark slate
-background, cool-gray text, and teal section accents; it does not dim the rest
-of the screen. Highlighting another game dismisses it. The
-dashboard tile's launch behavior is still a placeholder and must not be tested
-by launching it.
+shown as unavailable or "No data yet." The dashboard is a borderless,
+full-screen hub attached to the active AppScene rather than the outer ShellUI
+scene. Continue Playing is prominent above the Almost There and Recently
+Deleted columns. It uses an opaque near-black background, warm light text, and
+amber accents; it does not dim the screen with transparency. Highlighting
+another game dismisses it. The dashboard tile's launch behavior is still a
+placeholder and must not be tested by launching it.
 
 ### Game catalog and statistics
 

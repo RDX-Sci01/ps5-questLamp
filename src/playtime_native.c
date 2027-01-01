@@ -611,10 +611,10 @@ static void release_anchors(struct tracked *t) {
     release(t->origin_root);
     t->origin_root = 0;
 }
-#define DASHBOARD_X 760.0f
-#define DASHBOARD_Y 350.0f
-#define DASHBOARD_WIDTH 1120.0f
-#define DASHBOARD_HEIGHT 335.0f
+#define DASHBOARD_X 0.0f
+#define DASHBOARD_Y 0.0f
+#define DASHBOARD_WIDTH 1920.0f
+#define DASHBOARD_HEIGHT 1080.0f
 /* Attach overlays to the active AppScene, outside its React-managed subtree. */
 static uint32_t screen_host(void *scene) {
     uint32_t handle = retain(scene), host = 0;
@@ -931,7 +931,7 @@ static const float card_white[4] = {1.00f, 1.00f, 1.00f, 1},
                    card_grey[4] = {0.68f, 0.73f, 0.78f, 1},
                    card_rule[4] = {1, 1, 1, 0.15f},
                    card_track[4] = {1, 1, 1, 0.20f}, /* dim: dark opaque greys showed as white */
-                   card_accent[4] = {0.28f, 0.82f, 0.75f, 1};
+                   card_accent[4] = {0.94f, 0.60f, 0.25f, 1};
 /* Platinum, gold, silver, bronze. Used as text colours: filled panels showed as white. */
 static const float card_grades[4][4] = {
     {0.55f, 0.76f, 1.00f, 1},
@@ -939,9 +939,29 @@ static const float card_grades[4][4] = {
     {0.72f, 0.74f, 0.78f, 1},
     {0.85f, 0.50f, 0.26f, 1}
 };
+static const float dashboard_backdrop[4] = {0.025f, 0.028f, 0.032f, 1.0f};
+static const float dashboard_primary[4] = {0.88f, 0.84f, 0.76f, 1.0f};
+static const float dashboard_secondary[4] = {0.62f, 0.60f, 0.56f, 1.0f};
+static const float dashboard_accent[4] = {0.96f, 0.64f, 0.28f, 1.0f};
+static const float dashboard_rule[4] = {0.24f, 0.22f, 0.19f, 1.0f};
+
+static void dashboard_color(const float rgba[4], float argb[4]) {
+    argb[0] = rgba[3];
+    argb[1] = rgba[0];
+    argb[2] = rgba[1];
+    argb[3] = rgba[2];
+}
+/* Keep dashboard channel mapping isolated from the game overlay's RGBA setters. */
+static int set_dashboard_background(void *widget) {
+    float argb[4];
+    dashboard_color(dashboard_backdrop, argb);
+    void *args[] = {argb};
+    return call(set_background, widget, args, NULL);
+}
+
 /* One owned child of the container: a Label when text is given, else a filled Panel. */
 static int card_part(struct tracked *t, void *container, const char *s, float x, float y, float w,
-                     float h, int size, const float *color) {
+                     float h, int size, const float *color, int dashboard) {
     if (t->part_count >= CARD_PARTS)
         return 0;
     void *widget = mono_object_new(mono_domain_get(), s ? label_class : panel_class);
@@ -959,17 +979,22 @@ static int card_part(struct tracked *t, void *container, const char *s, float x,
         void *text = mono_string_new(mono_domain_get(), s);
         uint32_t text_handle = text ? retain(text) : 0;
         void *text_args[] = {text};
+        float argb[4];
+        if (dashboard)
+            dashboard_color(color, argb);
         int ok = text_handle &&
-                 label_style(mono_gchandle_get_target(t->title), widget, size, color) &&
+                 label_style(mono_gchandle_get_target(t->title), widget, size,
+                             dashboard ? argb : color) &&
                  call(set_max_lines, widget, line_args, NULL) &&
                  call(label_text, widget, text_args, NULL);
         release(text_handle);
         if (!ok)
             return 0;
     } else {
-        float rgba[4];
-        memcpy(rgba, color, sizeof rgba);
-        void *color_args[] = {rgba};
+        float argb[4];
+        if (dashboard)
+            dashboard_color(color, argb);
+        void *color_args[] = {dashboard ? (void *)argb : (void *)color};
         if (!call(set_background, widget, color_args, NULL))
             return 0;
     }
@@ -985,10 +1010,10 @@ static int card_part(struct tracked *t, void *container, const char *s, float x,
 }
 static int build_card(struct tracked *t, void *container, const struct card_data *c) {
 #define TEXT_AT(s, x, y, w, size, color) \
-    if (!card_part(t, container, s, x, y, w, (size) * 1.5f, size, color)) \
+    if (!card_part(t, container, s, x, y, w, (size) * 1.5f, size, color, 0)) \
         return 0
 #define BOX_AT(x, y, w, h, color) \
-    if (!card_part(t, container, NULL, x, y, w, h, 0, color)) \
+    if (!card_part(t, container, NULL, x, y, w, h, 0, color, 0)) \
         return 0
 
     static const char *const heads[] = {
@@ -1022,7 +1047,7 @@ static int build_card(struct tracked *t, void *container, const struct card_data
     snprintf(s, sizeof s, "%u / %u", c->earned, c->total);
     TEXT_AT(s, 440, 184, 132, 23, card_white);
 
-    /* Slimmer progress track with the QuestLamp teal accent. */
+    /* Slimmer progress track with a warm amber accent. */
     BOX_AT(28, 232, CARD_BAR_WIDTH, 12, card_track);
     if (c->percent) {
         BOX_AT(28, 232, CARD_BAR_WIDTH * (float)c->percent / 100.0f,
@@ -1050,32 +1075,29 @@ static int build_card(struct tracked *t, void *container, const struct card_data
 static char dashboard_text[DASHBOARD_LINES][160] = {
     "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " ",
     "RECENTLY DELETED", "No deleted games in history", " ", " "};
-static const float dashboard_text_color[4] = {0.84f, 0.88f, 0.92f, 1.0f};
 
 static int build_dashboard(struct tracked *t, void *container) {
     static const float x[DASHBOARD_LINES] = {
-        32, 32, 32, 32, 32, 32, 32, 560, 560, 560, 560};
+        128, 128, 128, 128, 128, 128, 128, 1040, 1040, 1040, 1040};
     static const float y[DASHBOARD_LINES] = {
-        26, 58, 104, 160, 194, 230, 266, 160, 194, 230, 266};
+        176, 224, 310, 450, 520, 590, 660, 450, 520, 590, 660};
     static const float width[DASHBOARD_LINES] = {
-        1040, 1040, 1040, 460, 460, 460, 460, 500, 500, 500, 500};
-    static const int size[DASHBOARD_LINES] = {16, 30, 18, 16, 18, 18, 18, 16, 18, 18, 18};
+        1600, 1600, 1600, 760, 760, 760, 760, 760, 760, 760, 760};
+    static const int size[DASHBOARD_LINES] = {22, 48, 26, 24, 22, 22, 22, 24, 20, 20, 20};
     char lines[DASHBOARD_LINES][160];
     pthread_mutex_lock(&cache_mutex);
     memcpy(lines, dashboard_text, sizeof lines);
     pthread_mutex_unlock(&cache_mutex);
-    float backdrop[4] = {0.035f, 0.047f, 0.063f, 1.0f};
-    void *backdrop_args[] = {backdrop};
-    if (!call(set_background, container, backdrop_args, NULL) ||
-        !set_float(set_radius, container, 18.0f) ||
-        !card_part(t, container, NULL, 32, 136, 1040, 1, 0, card_rule) ||
-        !card_part(t, container, NULL, 536, 160, 1, 142, 0, card_rule))
+    if (!set_float(set_radius, container, 0.0f) ||
+        !card_part(t, container, "QUESTLAMP", 128, 64, 600, 48, 28, dashboard_accent, 1) ||
+        !card_part(t, container, NULL, 128, 390, 1664, 2, 0, dashboard_rule, 1) ||
+        !card_part(t, container, NULL, 960, 440, 2, 300, 0, dashboard_rule, 1))
         return 0;
     for (int i = 0; i < DASHBOARD_LINES; i++) {
-        const float *color = i == 0 || i == 3 || i == 7 ? card_accent :
-                             i == 2 || i == 4 || i == 8 ? card_grey : dashboard_text_color;
+        const float *color = i == 0 || i == 3 || i == 7 ? dashboard_accent :
+                             i == 2 || i == 4 || i == 8 ? dashboard_secondary : dashboard_primary;
         if (!card_part(t, container, lines[i], x[i], y[i], width[i], size[i] * 1.5f,
-                       size[i], color))
+                       size[i], color, 1))
             return 0;
     }
     return 1;
@@ -1280,6 +1302,14 @@ static void render(struct tracked *t) {
         t->measure_ready = 1; /* Fixed size: nothing to measure later. */
         if (!capture_anchors(t, source))
             goto fail;
+        if (dashboard) {
+            void *host = mono_gchandle_get_target(t->attach_parent);
+            float width = native_width(host), height = native_height(host);
+            if (width > 0.0f)
+                t->panel_width = width;
+            if (height > 0.0f)
+                t->panel_height = height;
+        }
         void *panel = mono_object_new(mono_domain_get(), panel_class);
         if (!panel)
             goto fail;
@@ -1288,11 +1318,9 @@ static void render(struct tracked *t) {
             goto fail;
         t->container_initialized = 1;
         void *args[] = {panel};
-        float background[4] = {0, 0, 0, 0.88f};
-        void *background_args[] = {background};
         if (!set_float(set_width, panel, t->panel_width) ||
             !set_float(set_height, panel, t->panel_height) ||
-            !(dashboard ? (call(set_background, panel, background_args, NULL) &&
+            !(dashboard ? (set_dashboard_background(panel) &&
                            set_float(set_radius, panel, 0.0f))
                         : metrics_background(panel)) ||
             !(dashboard ? build_dashboard(t, panel) : build_card(t, panel, &card)) ||
