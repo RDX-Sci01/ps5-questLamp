@@ -43,6 +43,14 @@ days are refreshed in the background.
 - Uses a shared metrics panel and updates it as the selected game changes.
 - Tracks native UI objects with bounded resource ownership and cleanup.
 
+### Dashboard tile (Phase 1)
+
+An optional installer adds a QuestLamp placeholder tile. Highlighting
+it displays a static, full-screen QuestLamp panel; highlighting another game
+dismisses the panel. This first phase deliberately contains no dashboard
+statistics or rankings and must be validated on-console before those features
+are added.
+
 ### Game catalog and statistics
 
 QuestLamp includes a console-side catalog pipeline and supporting statistics
@@ -149,6 +157,12 @@ The separate query utility is:
 build/hltb-query.elf
 ```
 
+The one-time dashboard tile installer is:
+
+```text
+build/install-tile.elf
+```
+
 ## Installing and updating
 
 Send `build/questlamp.elf` to your payload loader, after your jailbreak and other
@@ -156,6 +170,16 @@ payloads have loaded. It is a single file; nothing else needs to be copied.
 
 **Restart the console before sending a new build.** The old overlay stays loaded
 in ShellUI until then, and a second copy of the payload will not start.
+
+### Testing the dashboard placeholder
+
+Send `build/install-tile.elf` to the payload loader once, restart the console,
+then load `build/questlamp.elf` and highlight the QuestLamp tile. Confirm that
+the panel appears, dismisses when another game is highlighted, and still works
+after Rest Mode and wake. Do not launch the tile during this validation; its
+deep link is intentionally a placeholder and launch behavior is not yet
+validated. The installer refuses to overwrite an existing app directory or
+dashboard ID file.
 
 ### Payload Manager
 
@@ -236,7 +260,8 @@ Useful Makefile targets include:
 
 | Target | Purpose |
 | --- | --- |
-| `make` | Build the main payload and query utility |
+| `make` | Build the main payload, query utility and tile installer |
+| `make install-tile` | Build the one-time dashboard tile installer |
 | `make test` | Run host-side tests |
 | `make deploy` | Build and deploy the main payload |
 | `make inject-probe` | Build and deploy an injection probe |

@@ -12,10 +12,10 @@ SQLITE_FLAGS := -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT
   -DSQLITE_DEFAULT_MEMSTATUS=0
 # Drop unused code, debug info and static symbols from the final payload.
 SLIM_LDFLAGS := -Wl,--gc-sections -Wl,-s
-.PHONY: all probe deploy-probe clean deploy test inject-probe inject-trace remove-trace \
+.PHONY: all probe deploy-probe clean deploy test install-tile inject-probe inject-trace remove-trace \
   inject-native remove-native retry-native replace-native enable-native disable-native \
   inspect-layout inject-render-probe remove-render-probe
-all: build/questlamp.elf build/hltb-query.elf
+all: build/questlamp.elf build/hltb-query.elf build/install-tile.elf
 probe: build/probe.elf
 build/probe.elf: tools/probe.c
 	mkdir -p build
@@ -28,6 +28,11 @@ clean:
 build/hltb-query.elf: src/main.c src/hltb.c src/http_ps5.c src/cache.c third_party/cJSON/cJSON.c src/hltb.h src/root_ca.h src/cache.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -Isrc -Ithird_party/cJSON -o $@ $(filter %.c,$^) -lSceNet -lSceSsl -lSceHttp2
+build/tile_files.h: tile/param.json tile/icon0.png | build
+	python3 -c 'from pathlib import Path; Path("$@").write_text("".join("static const unsigned char %s[]={%s};\n" % (n, ",".join(map(str, Path(p).read_bytes()))) for n, p in (("tile_param", "tile/param.json"), ("tile_icon", "tile/icon0.png"))))'
+build/install-tile.elf: tools/install_tile.c build/tile_files.h
+	$(CC) -Wall -Wextra -Werror -Os -Ibuild -Wl,-s -o $@ $< -lSceIpmi -lSceAppInstUtil -lSceUserService -lSceSystemService
+install-tile: build/install-tile.elf
 deploy: build/questlamp.elf
 	python3 tools/deploy.py $< --host $(PS5_HOST) --port $(PS5_PORT)
 	python3 tools/snapshot_symbols.py
