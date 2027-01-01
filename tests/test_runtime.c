@@ -9,6 +9,7 @@
 #undef access
 #include <assert.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 /* Installed metadata after a new game appeared: one known ID, one new. */
 size_t hltb_catalog_load(struct hltb_game *g, size_t cap) {
     const char *ids[] = {"PPSA00001", "PPSA00003"}, *titles[] = {"Game A", "Game C"};
@@ -27,7 +28,9 @@ struct widget {
     struct widget *parent, *child, *first_child, *next_sibling;
     void *source_obj;
     float x, y, w, h, opacity;
+    float background_rgba[4];
     bool disposed, visible, react_managed, is_image;
+    bool has_background;
     const char *text;
     char *owned_text;
     struct widget *super_scene;
@@ -46,6 +49,8 @@ enum { DISPLAY=1, CTOR, TEXT, APPEND, REMOVE, DISPOSE, HEIGHT, WIDTH, X, Y,
        MEASURE, GET_SCENE, GET_SCENE_ROOT, FONT_CTOR, MEASURE_HEIGHT, MEASURE_LINES,
        SCENE_VISIBLE, SUPER_SCENE, FIRST_CHILD, NEXT_SIBLING, TO_STRING };
 static unsigned scene_visits;
+static float last_style_color[4];
+static unsigned style_set_calls;
 static struct widget *mock_scene_root;
 #define M(n) ((Method *)(uintptr_t)(n))
 int runtime_access(const char *p, int mode) { (void)p; (void)mode; return on ? 0 : -1; }
@@ -130,10 +135,18 @@ void *mono_runtime_invoke(Method *m, void *obj, void **args, void **exception) {
     case WIDTH: w->w=*(float *)args[0]; return NULL;
     case X: w->x=*(float *)args[0]; return NULL;
     case Y: w->y=*(float *)args[0]; return NULL;
-    case GET_BACKGROUND: return rgba;
+    case SET_BACKGROUND:
+        memcpy(w->background_rgba, args[0], sizeof w->background_rgba);
+        w->has_background=true;
+        return NULL;
+    case GET_BACKGROUND: return w->has_background ? w->background_rgba : rgba;
     case GET_RADIUS: value=15; return &value;
     case MEASURE: value=300; return &value;
     case STYLE_GET: return rgba;
+    case STYLE_SET:
+        memcpy(last_style_color, args[0], sizeof last_style_color);
+        style_set_calls++;
+        return NULL;
     case FIRST_CHILD: return w->first_child;
     case NEXT_SIBLING: return w->next_sibling;
     case TO_STRING: return (void *)w->text;
@@ -311,6 +324,9 @@ int main(void) {
     struct widget *panel=mono_gchandle_get_target(active.container);
     assert(panel->parent==mock_scene_root && panel->x>1000 && panel->y==120);
     assert(panel->visible && panel->opacity==1);
+    assert(style_set_calls && last_style_color[0] == 0.85f &&
+           last_style_color[1] == 0.50f && last_style_color[2] == 0.26f &&
+           last_style_color[3] == 1.0f);
     while (atomic_load(&frames) % HLTB_OVERLAY_MAINTENANCE_INTERVAL)
         update_hook(NULL);
     unsigned reads_before=visibility_reads;
@@ -333,12 +349,18 @@ int main(void) {
     for (unsigned j=0;j<HLTB_OVERLAY_MAINTENANCE_INTERVAL;j++) update_hook(NULL);
     /* A fixed screen host stays visible when the selected game's scene fades. */
     struct widget viewport={.visible=true,.opacity=1,.w=1920,.h=1080};
-    struct widget app_scene={.app_scene=true,.scene_root=&viewport};
+    struct widget shell_viewport={.visible=true,.opacity=1,.w=1920,.h=1080};
+    struct widget shell_scene={.scene_root=&shell_viewport};
+    struct widget app_scene={.app_scene=true,.scene_root=&viewport,.super_scene=&shell_scene};
     common.super_scene=&app_scene;
     clear_tracked(&active);
     update_hook(NULL);
     panel=mono_gchandle_get_target(active.container);
     assert(panel->parent==&viewport && active.origin_root);
+    assert(panel->has_background && panel->background_rgba[0] == 0.0f &&
+           panel->background_rgba[1] == 0.0f &&
+           panel->background_rgba[2] == 0.0f &&
+           panel->background_rgba[3] == 0.701961f);
     common.visible=false; common.opacity=0;
     for (unsigned j=0;j<HLTB_OVERLAY_MAINTENANCE_INTERVAL;j++) update_hook(NULL);
     assert(panel->visible && panel->opacity==1 && panel->parent==&viewport);
@@ -484,18 +506,69 @@ int main(void) {
     load_dashboard_tile();
     int dashboard_index = find_game_by_id("PPSA99777");
     assert(dashboard_index == 3 && game_count == 4 && is_dashboard(dashboard_index));
+    snprintf(games[1].id, sizeof games[1].id, "PPSA00001");
+    snprintf(games[2].id, sizeof games[2].id, "PPSA00002");
+    FILE *dashboard_stats = fopen(HLTB_STATS_DIR "/hltb-my-stats.txt", "w");
+    assert(dashboard_stats);
+    fputs("@PPSA00001\nYou: 12h 30m | 3 sessions\n@_RECENT\n"
+          "PPSA99777\nPPSA00001\n@_DELETED\n"
+          "PPSA00003\t120\tDeleted Game\n", dashboard_stats);
+    assert(!fclose(dashboard_stats));
+    FILE *dashboard_trophies = fopen(HLTB_STATS_DIR "/hltb-my-trophy.txt", "w");
+    assert(dashboard_trophies);
+    fputs("@PPSA00001\nTrophies 5/10\nProgress 40%\n"
+          "@PPSA00002\nTrophies 9/10\n@PPSA99777\nTrophies 1/2\n"
+          "@PPSA55555\nTrophies 9/10\n", dashboard_trophies);
+    assert(!fclose(dashboard_trophies));
+    refresh_dashboard(dashboard_index);
+    assert(!strcmp(dashboard_text[1], "Sackboy™: A Big Adventure"));
+    assert(strstr(dashboard_text[2], "Played 12h 30m") &&
+           strstr(dashboard_text[2], "no estimate yet"));
+    assert(strstr(dashboard_text[4], "90%") &&
+           strstr(dashboard_text[4], "Samson - A Tyndalston Story"));
+    assert(strstr(dashboard_text[5], "40%") &&
+           strstr(dashboard_text[5], "Sackboy™: A Big Adventure"));
+    assert(!strcmp(dashboard_text[8], "Deleted Game  |  Played 2h 00m"));
+    put(title_node, test_off, "poster-main-text");
+    title.text = "Payload Manager";
+    text_hook(title_node, &title);
+    for (int j = 0; j < 14; j++)
+        update_hook(NULL);
+    assert(selected_index == -1 && !active.source);
     title.text = "QuestLamp";
     text_hook(title_node, &title);
     for (int j = 0; j < 14; j++)
         update_hook(NULL);
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
-           active.rendered == 1 && active.part_count == 1);
+           active.rendered == 1 && active.part_count == 14);
+    put(title_node, test_off, "post-cover-concept-name");
     panel = mono_gchandle_get_target(active.container);
-    assert(panel->parent == &viewport && panel->x == 0 && panel->y == 120 &&
-           panel->w == 1920 && panel->h == 960);
-    assert(!loading_pill_active);
+    assert(panel->parent == &viewport && panel->x == DASHBOARD_X && panel->y == DASHBOARD_Y &&
+           panel->w == DASHBOARD_WIDTH && panel->h == DASHBOARD_HEIGHT);
+    assert(panel->has_background && panel->background_rgba[0] == 1.0f &&
+           panel->background_rgba[1] == 0.025f &&
+           panel->background_rgba[2] == 0.028f &&
+           panel->background_rgba[3] == 0.032f);
+    assert(last_style_color[0] == 1.0f && last_style_color[1] == 0.88f &&
+           last_style_color[2] == 0.84f && last_style_color[3] == 0.76f);
     assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[0]))->text,
-                   "QuestLamp"));
+                   "QUESTLAMP"));
+    assert(!shell_viewport.child);
+    assert(panel->x == 0.0f && panel->y == 0.0f &&
+           panel->w == viewport.w && panel->h == viewport.h);
+    for (unsigned i = 0; i < active.part_count; i++) {
+        struct widget *part = mono_gchandle_get_target(active.parts[i]);
+        assert(part->x >= 0 && part->y >= 0 &&
+               part->x + part->w <= panel->w &&
+               part->y + part->h <= panel->h);
+    }
+    assert(!loading_pill_active);
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[3]))->text,
+                   "CONTINUE PLAYING"));
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[4]))->text,
+                   "Sackboy™: A Big Adventure"));
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[11]))->text,
+                   "Deleted Game  |  Played 2h 00m"));
     title.text = games[0].title;
     text_hook(title_node, &title);
     for (int j = 0; j < 14; j++)
@@ -503,6 +576,19 @@ int main(void) {
     assert(selected_index == 0 && active.rendered == 1 && !is_dashboard(active.index));
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->w == 570 && panel->x == 1246 && panel->y == 120);
+    const char *stats_path = HLTB_STATS_DIR "/hltb-my-stats.txt";
+    const char *trophies_path = HLTB_STATS_DIR "/hltb-my-trophy.txt";
+    assert(!unlink(stats_path) && !unlink(trophies_path));
+    assert(!mkdir(stats_path, 0700) && !mkdir(trophies_path, 0700));
+    refresh_dashboard(dashboard_index);
+    assert(!strcmp(dashboard_text[1], "Playtime data unavailable"));
+    assert(!strcmp(dashboard_text[2], "Check hltb-native.log for details"));
+    assert(!strcmp(dashboard_text[4], "Trophy data unavailable"));
+    assert(!strcmp(dashboard_text[8], "Deleted history unavailable"));
+    assert(!shell_viewport.child);
+    assert(panel->x > 675 && panel->x + panel->w < viewport.w &&
+           panel->y + panel->h < 720);
+    assert(!rmdir(stats_path) && !rmdir(trophies_path));
     unlink(HLTB_DASHBOARD_FILE);
     /* Disable leaves zero handles and cleans up hub probe state. */
     text_hook(sub_node, &sub_label);

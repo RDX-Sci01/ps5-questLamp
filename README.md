@@ -43,13 +43,32 @@ days are refreshed in the background.
 - Uses a shared metrics panel and updates it as the selected game changes.
 - Tracks native UI objects with bounded resource ownership and cleanup.
 
-### Dashboard tile (Phase 1)
+### Dashboard tile (Phase 2)
 
-An optional installer adds a QuestLamp placeholder tile. Highlighting
-it displays a static, full-screen QuestLamp panel; highlighting another game
-dismisses the panel. This first phase deliberately contains no dashboard
-statistics or rankings and must be validated on-console before those features
-are added.
+An optional installer adds a QuestLamp tile. Highlighting it displays a
+read-only dashboard with:
+
+- **Continue Playing**: the most recently played installed game with local
+  playtime data, alongside its recorded playtime and cached Main Story estimate
+  when available.
+- **Almost There**: up to three installed games with earned trophies, ranked by
+  trophy progress; completed games and games with no earned trophies are
+  omitted.
+- **Recently Deleted**: up to three previously played titles no longer marked
+  installed in the console's home-screen database, ordered by most recent play
+  and shown with their recorded playtime.
+
+The dashboard reads the local playtime and trophy exports; it does not make
+network requests. Deleted-game history is shown only when the app database
+provides a title name and install status; otherwise the section says it is
+unavailable rather than guessing from leftover metadata. Missing local data is
+shown as unavailable or "No data yet." The dashboard is a borderless,
+full-screen hub attached to the active AppScene rather than the outer ShellUI
+scene. Continue Playing is prominent above the Almost There and Recently
+Deleted columns. It uses an opaque near-black background, warm light text, and
+amber accents; it does not dim the screen with transparency. Highlighting
+another game dismisses it. The dashboard tile's launch behavior is still a
+placeholder and must not be tested by launching it.
 
 ### Game catalog and statistics
 
@@ -171,15 +190,17 @@ payloads have loaded. It is a single file; nothing else needs to be copied.
 **Restart the console before sending a new build.** The old overlay stays loaded
 in ShellUI until then, and a second copy of the payload will not start.
 
-### Testing the dashboard placeholder
+### Testing the dashboard tile
 
 Send `build/install-tile.elf` to the payload loader once, restart the console,
-then load `build/questlamp.elf` and highlight the QuestLamp tile. Confirm that
-the panel appears, dismisses when another game is highlighted, and still works
-after Rest Mode and wake. Do not launch the tile during this validation; its
-deep link is intentionally a placeholder and launch behavior is not yet
-validated. The installer refuses to overwrite an existing app directory or
-dashboard ID file.
+then load `build/questlamp.elf`. From the Media tab, highlight the QuestLamp tile
+for about ten seconds, move to another media app, and return to QuestLamp.
+Confirm that its dashboard appears with local game, trophy, and any available
+deleted-game history, dismisses on the other app, and reappears on return. Also
+confirm it still works after Rest Mode and wake. Do not launch the tile; its deep
+link is intentionally a placeholder and launch behavior is not validated.
+Console validation is still required for this phase. The installer refuses to
+overwrite an existing app directory or dashboard ID file.
 
 ### Payload Manager
 

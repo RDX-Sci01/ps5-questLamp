@@ -39,10 +39,11 @@ deploy: build/questlamp.elf
 
 HOST_CC ?= cc
 HOST_CXX ?= c++
-test: build/test-rest build/test-hltb build/test-storage build/test-runtime build/test-http build/test-injector-state
+test: build/test-rest build/test-hltb build/test-storage build/test-dashboard build/test-runtime build/test-http build/test-injector-state
 	./build/test-rest
 	./build/test-hltb
 	./build/test-storage
+	./build/test-dashboard
 	./build/test-runtime
 	./build/test-http
 	./build/test-injector-state
@@ -52,6 +53,8 @@ build/test-injector-state: tests/test_injector_state.cpp third_party/overlay-loa
 build/test-hltb: tests/test_hltb.c src/hltb.c third_party/cJSON/cJSON.c src/hltb.h
 	mkdir -p build
 	$(HOST_CC) -Wno-deprecated-declarations -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -Ithird_party/cJSON -o $@ $(filter %.c,$^)
+build/test-dashboard: tests/test_dashboard.c src/dashboard.c src/dashboard.h | build
+	$(HOST_CC) -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -o $@ tests/test_dashboard.c src/dashboard.c
 
 LOADER := third_party/overlay-loader
 SHSRV := third_party/shsrv
@@ -90,8 +93,8 @@ build:
 	mkdir -p build
 build/shell_probe.elf build/shell_trace.elf build/loader-bridge.o build/loader-pt.o build/catalog-probe.elf: | build
 
-NATIVE_SOURCES := src/cache.c src/playtime_native.c src/rest.c src/rest_sys.c src/catalog.c src/catalog_appdb.c src/catalog_snapshot.c src/hltb.c src/http_ps5.c third_party/cJSON/cJSON.c
-build/shell_native.elf: $(NATIVE_SOURCES) src/native_protocol.h src/root_ca.h src/cache.h src/hltb.h src/catalog.h | build
+NATIVE_SOURCES := src/dashboard.c src/cache.c src/playtime_native.c src/rest.c src/rest_sys.c src/catalog.c src/catalog_appdb.c src/catalog_snapshot.c src/hltb.c src/http_ps5.c third_party/cJSON/cJSON.c
+build/shell_native.elf: $(NATIVE_SOURCES) src/native_protocol.h src/root_ca.h src/cache.h src/hltb.h src/catalog.h src/dashboard.h | build
 	$(CC) -shared -Wl,--unresolved-symbols=ignore-all -nostartfiles -nodefaultlibs -fPIC -fno-stack-protector -O2 -Wno-unreachable-code-generic-assoc -Isrc -Ithird_party/cJSON -Wl,-e,elf_main -Wl,-Bsymbolic -Wl,--hash-style=sysv -Wl,-z,now -o $@ $(NATIVE_SOURCES) -lkernel_sys -lSceLibcInternal -lSceNet -lSceSsl -lSceHttp2
 build/shell_native_blob.h: build/shell_native.elf
 	python3 -c 'from pathlib import Path; b=Path("$<").read_bytes(); Path("$@").write_text("static const unsigned char shell_native_blob[]={"+",".join(map(str,b))+"};\n")'
@@ -190,8 +193,8 @@ inject-render-probe: build/inject-render-probe.elf
 remove-render-probe: build/remove-render-probe.elf
 	$(PS5_DEPLOY) -h $(PS5_HOST) -p $(PS5_PORT) $<
 
-build/test-runtime: tests/test_runtime.c src/playtime_native.c src/hltb.c third_party/cJSON/cJSON.c src/cache.h src/native_protocol.h | build
-	$(HOST_CC) -Wno-deprecated-declarations -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -g -fsanitize=address,undefined -Isrc -Ithird_party/cJSON -o $@ tests/test_runtime.c src/hltb.c third_party/cJSON/cJSON.c -lpthread
+build/test-runtime: tests/test_runtime.c src/playtime_native.c src/dashboard.c src/dashboard.h src/hltb.c src/cache.c third_party/cJSON/cJSON.c src/cache.h src/native_protocol.h | build
+	$(HOST_CC) -Wno-deprecated-declarations -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -g -fsanitize=address,undefined -DHLTB_CACHE_PATH='"build/runtime-cache.json"' -DHLTB_CACHE_LOCK_PATH='"build/runtime-cache.lock"' -DHLTB_CACHE_LEGACY_PATH='"build/runtime-legacy-cache.json"' -Isrc -Ithird_party/cJSON -o $@ tests/test_runtime.c src/dashboard.c src/hltb.c src/cache.c third_party/cJSON/cJSON.c -lpthread
 
 build/test-http: tests/test_http.c src/http_ps5.c src/hltb.c src/hltb.h third_party/cJSON/cJSON.c | build
 	$(HOST_CC) -Wno-deprecated-declarations -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -Ithird_party/cJSON -o $@ tests/test_http.c src/hltb.c third_party/cJSON/cJSON.c
