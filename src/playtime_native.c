@@ -128,8 +128,7 @@ struct event {
 static struct event pending;
 static unsigned selection_generation, pending_generation;
 static int selected_index = -1, selected_by_text;
-static uint32_t startup_anchor;
-static int startup_finished, startup_pill_active;
+static int loading_pill_active;
 static int loading_pill_game_index = -1;
 static int loading_pill_attempted_index = -1;
 static unsigned loading_pill_attempted_generation;
@@ -381,13 +380,6 @@ static void text_hook(void *node, void *label) {
     hltb_native_text_original(node, label);
     if (!node_handle || !label_handle)
         goto done;
-    if (!startup_finished && !startup_pill_active) {
-        uint32_t candidate = retain(label);
-        if (candidate) {
-            release(startup_anchor);
-            startup_anchor = candidate;
-        }
-    }
     void *test_id = ptr(node, test_off);
     if (string_is(test_id, "post-cover-concept-name")) {
         void *text = invoke(label_display, label, NULL);
@@ -468,8 +460,8 @@ struct tracked {
 };
 static struct tracked active;
 static unsigned active_generation;
-static struct tracked startup_pill;
-#define STARTUP_PILL_INDEX (-2)
+static struct tracked loading_pill;
+#define LOADING_PILL_INDEX (-2)
 static Method *method_inherited(Class *c, const char *name, int count) {
     for (; c; c = mono_class_get_parent(c)) {
         Method *m = mono_class_get_method_from_name(c, name, count);
@@ -689,11 +681,11 @@ static int position_container(struct tracked *t) {
     void *parent = t->attach_parent ? mono_gchandle_get_target(t->attach_parent) : NULL;
     void *origin = t->origin_root ? mono_gchandle_get_target(t->origin_root) : parent;
 
-    if ((!source && t->index != STARTUP_PILL_INDEX) || !container || !parent || is_disposed(container) ||
+    if ((!source && t->index != LOADING_PILL_INDEX) || !container || !parent || is_disposed(container) ||
         is_disposed(parent) || is_disposed(origin))
         return 0;
 
-    if (t->index != STARTUP_PILL_INDEX) {
+    if (t->index != LOADING_PILL_INDEX) {
         void *current = source, *control = NULL;
         for (unsigned n = 0; n < t->path_count; n++) {
             control = mono_gchandle_get_target(t->path[n]);
@@ -1164,8 +1156,8 @@ fail:
     log_event("sibling annotation construction failed; waiting for native update\n");
 }
 static void render_loading_pill(void *source, int game_index) {
-    struct tracked *t = &startup_pill;
-    t->index = STARTUP_PILL_INDEX;
+    struct tracked *t = &loading_pill;
+    t->index = LOADING_PILL_INDEX;
     t->panel_width = 570.0f;
     t->panel_height = 64.0f;
     t->source = retain(source);
@@ -1190,7 +1182,7 @@ static void render_loading_pill(void *source, int game_index) {
         goto fail;
     t->label_initialized = 1;
     static const float white[4] = {1, 1, 1, 1};
-    const char *message = game_index >= 0 ? "Loading game info..." : "QuestLamp loading...";
+    const char *message = "Loading game info...";
     void *text = mono_string_new(mono_domain_get(), message);
     uint32_t text_handle = text ? retain(text) : 0;
     int max_lines = 1;
@@ -1216,42 +1208,22 @@ static void render_loading_pill(void *source, int game_index) {
         !call(append_child, parent, panel_args, NULL))
         goto fail;
     t->rendered = 1;
-    startup_pill_active = 1;
+    loading_pill_active = 1;
     loading_pill_game_index = game_index;
     panels_created++;
     log_event("loading pill shown game=%d\n", game_index);
     return;
 fail:
     clear_tracked(t);
-    startup_pill_active = 0;
+    loading_pill_active = 0;
     loading_pill_game_index = -1;
     log_event("loading pill unavailable game=%d\n", game_index);
 }
-static void update_startup_pill(unsigned frame) {
-    if (startup_anchor && startup_finished) {
-        release(startup_anchor);
-        startup_anchor = 0;
-    }
-    if (!startup_finished && !startup_pill_active && startup_anchor) {
-        void *source = mono_gchandle_get_target(startup_anchor);
-        uint32_t anchor = startup_anchor;
-        startup_anchor = 0;
-        if (!is_disposed(source))
-            render_loading_pill(source, -1);
-        release(anchor);
-    }
-    if (startup_pill_active && frame % HLTB_OVERLAY_MAINTENANCE_INTERVAL == 0 &&
-        !position_container(&startup_pill)) {
-        clear_tracked(&startup_pill);
-        startup_pill_active = 0;
-        loading_pill_game_index = -1;
-    }
-}
 static void update_game_loading_pill(void) {
     if (!active.source || active.index < 0 || (size_t)active.index >= HLTB_CATALOG_MAX) {
-        if (startup_pill_active && loading_pill_game_index >= 0) {
-            clear_tracked(&startup_pill);
-            startup_pill_active = 0;
+        if (loading_pill_active && loading_pill_game_index >= 0) {
+            clear_tracked(&loading_pill);
+            loading_pill_active = 0;
             loading_pill_game_index = -1;
             loading_pill_attempted_index = -1;
         }
@@ -1262,9 +1234,9 @@ static void update_game_loading_pill(void) {
         if (loading_pill_attempted_index == active.index &&
             loading_pill_attempted_generation == active_generation)
             return;
-        if (startup_pill_active)
-            clear_tracked(&startup_pill);
-        startup_pill_active = 0;
+        if (loading_pill_active)
+            clear_tracked(&loading_pill);
+        loading_pill_active = 0;
         loading_pill_game_index = -1;
         loading_pill_attempted_index = active.index;
         loading_pill_attempted_generation = active_generation;
@@ -1273,17 +1245,12 @@ static void update_game_loading_pill(void) {
             render_loading_pill(source, active.index);
         return;
     }
-    if (startup_pill_active) {
-        clear_tracked(&startup_pill);
-        startup_pill_active = 0;
+    if (loading_pill_active) {
+        clear_tracked(&loading_pill);
+        loading_pill_active = 0;
         loading_pill_game_index = -1;
     }
     loading_pill_attempted_index = -1;
-    if (!startup_finished) {
-        startup_finished = 1;
-        release(startup_anchor);
-        startup_anchor = 0;
-    }
 }
 static uint32_t widget_scene_root(void *widget) {
     if (!widget || is_disposed(widget))
@@ -1429,12 +1396,10 @@ static void update_hook(void *app) {
         clear_pending();
         clear_hub_probe();
         clear_tracked(&active);
-        clear_tracked(&startup_pill);
-        startup_pill_active = 0;
+        clear_tracked(&loading_pill);
+        loading_pill_active = 0;
         loading_pill_game_index = -1;
         loading_pill_attempted_index = -1;
-        release(startup_anchor);
-        startup_anchor = 0;
         release(selected_root_handle);
         release(selected_title_handle);
         release(selected_title_node_handle);
@@ -1510,7 +1475,6 @@ static void update_hook(void *app) {
                 clear_tracked(&active);
         }
     }
-    update_startup_pill(frame);
     update_game_loading_pill();
     /* A visible card is stable between changes; keep maintenance responsive
      * while avoiding managed/native widget queries on every UI frame. */

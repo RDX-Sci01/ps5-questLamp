@@ -116,10 +116,12 @@ StableInjectionResult inject_shellui_stable(
         return result;
 
     const pid_t self = getpid();
+    result.failure = StableInjectionFailure::ReadAuth;
     const std::uint64_t original_auth = kernel_get_ucred_authid(self);
     if (original_auth == 0)
         return result;
 
+    result.failure = StableInjectionFailure::SetAuth;
     if (kernel_set_ucred_authid(self, kPtraceAuthId) != 0)
         return result;
     result.auth_changed = true;
@@ -128,11 +130,14 @@ StableInjectionResult inject_shellui_stable(
         result.attached = true;
 
         do {
+            result.failure = StableInjectionFailure::ResolvePthreadCreate;
             const std::uintptr_t pthread_create =
                 resolve_remote(shellui_pid, "pthread_create");
             if (pthread_create == 0)
                 break;
+            result.pthread_create_resolved = true;
 
+            result.failure = StableInjectionFailure::LoadRenderer;
             const intptr_t entry = commonfps_stable_elfldr_load(
                 shellui_pid,
                 const_cast<std::uint8_t*>(renderer_elf));
@@ -152,16 +157,19 @@ StableInjectionResult inject_shellui_stable(
                 break;
             result.elf_loaded = true;
 
+            result.failure = StableInjectionFailure::PayloadArgs;
             const intptr_t payload_args =
                 commonfps_stable_elfldr_payload_args(shellui_pid);
             if (payload_args <= 0)
                 break;
             result.payload_args_ready = true;
 
+            result.failure = StableInjectionFailure::StagerSize;
             const std::size_t code_size = stager_size();
             if (code_size == 0)
                 break;
 
+            result.failure = StableInjectionFailure::MapStager;
             const intptr_t remote_stager = pt_mmap(
                 shellui_pid,
                 0,
@@ -173,6 +181,7 @@ StableInjectionResult inject_shellui_stable(
             if (remote_stager <= 0)
                 break;
 
+            result.failure = StableInjectionFailure::ProtectStager;
             if (kernel_mprotect(
                     shellui_pid,
                     remote_stager,
@@ -181,6 +190,7 @@ StableInjectionResult inject_shellui_stable(
                 break;
             }
 
+            result.failure = StableInjectionFailure::CopyStager;
             if (pt_copyin(
                     shellui_pid,
                     reinterpret_cast<const void*>(&commonfps_stable_stager),
@@ -197,6 +207,7 @@ StableInjectionResult inject_shellui_stable(
                 reinterpret_cast<RemotePthreadCreate>(pthread_create);
             functions.start_thread = result.thread_start_requested ? 1U : 0U;
 
+            result.failure = StableInjectionFailure::MapBootstrap;
             const intptr_t remote_functions = pt_mmap(
                 shellui_pid,
                 0,
@@ -208,6 +219,7 @@ StableInjectionResult inject_shellui_stable(
             if (remote_functions <= 0)
                 break;
 
+            result.failure = StableInjectionFailure::CopyBootstrap;
             if (pt_copyin(
                     shellui_pid,
                     &functions,
@@ -223,6 +235,7 @@ StableInjectionResult inject_shellui_stable(
              * The stager reaches INT3 before it can return.
              */
             result.target_stack_preserved = true;
+            result.failure = StableInjectionFailure::RunBootstrap;
             (void)call_until_breakpoint_on_target_stack(
                 shellui_pid,
                 static_cast<std::uintptr_t>(remote_stager),
@@ -230,6 +243,7 @@ StableInjectionResult inject_shellui_stable(
 
             RemoteBootstrapFunctions readback{};
             readback.pthread_create_rc = -777;
+            result.failure = StableInjectionFailure::ReadBootstrap;
             if (pt_copyout(
                     shellui_pid,
                     remote_functions,
@@ -241,18 +255,35 @@ StableInjectionResult inject_shellui_stable(
                 result.pthread_create_ok =
                     result.thread_start_requested &&
                     readback.pthread_create_rc == 0;
+                if (result.thread_start_requested &&
+                    readback.pthread_create_rc != 0) {
+                    result.failure = StableInjectionFailure::CreateThread;
+                } else if (!result.thread_start_requested &&
+                           readback.pthread_create_rc !=
+                               kPthreadCreateSkippedRc) {
+                    result.failure = StableInjectionFailure::ReadBootstrap;
+                } else {
+                    result.failure = StableInjectionFailure::None;
+                }
             }
         } while (false);
 
         result.detached = pt_detach(shellui_pid, 0) == 0;
+        if (!result.detached && result.failure == StableInjectionFailure::None)
+            result.failure = StableInjectionFailure::Detach;
         (void)kill(shellui_pid, SIGCONT);
     } else {
         result.attach_errno = errno;
+        result.failure = StableInjectionFailure::Attach;
     }
 
     if (kernel_set_ucred_authid(self, original_auth) == 0) {
         result.auth_restored =
             kernel_get_ucred_authid(self) == original_auth;
+    }
+    if (!result.auth_restored &&
+        result.failure == StableInjectionFailure::None) {
+        result.failure = StableInjectionFailure::RestoreAuth;
     }
 
     return result;
