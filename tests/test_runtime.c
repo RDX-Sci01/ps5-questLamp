@@ -9,6 +9,7 @@
 #undef access
 #include <assert.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 /* Installed metadata after a new game appeared: one known ID, one new. */
 size_t hltb_catalog_load(struct hltb_game *g, size_t cap) {
     const char *ids[] = {"PPSA00001", "PPSA00003"}, *titles[] = {"Game A", "Game C"};
@@ -484,18 +485,41 @@ int main(void) {
     load_dashboard_tile();
     int dashboard_index = find_game_by_id("PPSA99777");
     assert(dashboard_index == 3 && game_count == 4 && is_dashboard(dashboard_index));
+    snprintf(games[1].id, sizeof games[1].id, "PPSA00001");
+    snprintf(games[2].id, sizeof games[2].id, "PPSA00002");
+    FILE *dashboard_stats = fopen(HLTB_STATS_DIR "/hltb-my-stats.txt", "w");
+    assert(dashboard_stats);
+    fputs("@PPSA00001\nYou: 12h 30m | 3 sessions\n@_RECENT\n"
+          "PPSA99777\nPPSA00001\n", dashboard_stats);
+    assert(!fclose(dashboard_stats));
+    FILE *dashboard_trophies = fopen(HLTB_STATS_DIR "/hltb-my-trophy.txt", "w");
+    assert(dashboard_trophies);
+    fputs("@PPSA00001\nTrophies 5/10\nProgress 40%\n"
+          "@PPSA00002\nTrophies 9/10\n@PPSA99777\nTrophies 1/2\n"
+          "@PPSA55555\nTrophies 9/10\n", dashboard_trophies);
+    assert(!fclose(dashboard_trophies));
+    refresh_dashboard(dashboard_index);
+    assert(!strcmp(dashboard_text[1], "Sackboy™: A Big Adventure"));
+    assert(strstr(dashboard_text[2], "Played 12h 30m") &&
+           strstr(dashboard_text[2], "no estimate yet"));
+    assert(strstr(dashboard_text[4], "90%") &&
+           strstr(dashboard_text[4], "Samson - A Tyndalston Story"));
+    assert(strstr(dashboard_text[5], "40%") &&
+           strstr(dashboard_text[5], "Sackboy™: A Big Adventure"));
     title.text = "QuestLamp";
     text_hook(title_node, &title);
     for (int j = 0; j < 14; j++)
         update_hook(NULL);
     assert(selected_index == dashboard_index && active.index == dashboard_index &&
-           active.rendered == 1 && active.part_count == 1);
+           active.rendered == 1 && active.part_count == 8);
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->x == 0 && panel->y == 120 &&
            panel->w == 1920 && panel->h == 960);
     assert(!loading_pill_active);
     assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[0]))->text,
                    "QuestLamp"));
+    assert(!strcmp(((struct widget *)mono_gchandle_get_target(active.parts[2]))->text,
+                   "Sackboy™: A Big Adventure"));
     title.text = games[0].title;
     text_hook(title_node, &title);
     for (int j = 0; j < 14; j++)
@@ -503,6 +527,15 @@ int main(void) {
     assert(selected_index == 0 && active.rendered == 1 && !is_dashboard(active.index));
     panel = mono_gchandle_get_target(active.container);
     assert(panel->parent == &viewport && panel->w == 570 && panel->x == 1246 && panel->y == 120);
+    const char *stats_path = HLTB_STATS_DIR "/hltb-my-stats.txt";
+    const char *trophies_path = HLTB_STATS_DIR "/hltb-my-trophy.txt";
+    assert(!unlink(stats_path) && !unlink(trophies_path));
+    assert(!mkdir(stats_path, 0700) && !mkdir(trophies_path, 0700));
+    refresh_dashboard(dashboard_index);
+    assert(!strcmp(dashboard_text[1], "Playtime data unavailable"));
+    assert(!strcmp(dashboard_text[2], "Check hltb-native.log for details"));
+    assert(!strcmp(dashboard_text[4], "Trophy data unavailable"));
+    assert(!rmdir(stats_path) && !rmdir(trophies_path));
     unlink(HLTB_DASHBOARD_FILE);
     /* Disable leaves zero handles and cleans up hub probe state. */
     text_hook(sub_node, &sub_label);

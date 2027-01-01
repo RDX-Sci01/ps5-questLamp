@@ -60,6 +60,20 @@ static int usable(const char *id, long long sec) {
     return 1;
 }
 
+static void add_recent(char ids[2][10], char dates[2][32], const char *id, const char *date) {
+    if (!date || !*date)
+        return;
+    if (!ids[0][0] || strcmp(date, dates[0]) > 0) {
+        memcpy(ids[1], ids[0], sizeof ids[1]);
+        memcpy(dates[1], dates[0], sizeof dates[1]);
+        snprintf(ids[0], sizeof ids[0], "%s", id);
+        snprintf(dates[0], sizeof dates[0], "%.31s", date);
+    } else if (strcmp(id, ids[0]) && (!ids[1][0] || strcmp(date, dates[1]) > 0)) {
+        snprintf(ids[1], sizeof ids[1], "%s", id);
+        snprintf(dates[1], sizeof dates[1], "%.31s", date);
+    }
+}
+
 static int valid_iconinfo_table(const char *name) {
     static const char prefix[] = "tbl_iconinfo_";
     if (!name || strncmp(name, prefix, sizeof prefix - 1) || !name[sizeof prefix - 1])
@@ -155,6 +169,7 @@ int hltb_mystats_export(char *why, size_t cap) {
     sqlite3 *db = NULL;
     sqlite3_stmt *q = NULL;
     char app[160] = {0}, journal[200] = {0};
+    char recent_ids[2][10] = {{0}}, recent_dates[2][32] = {{0}};
     int written = 0, rows = 0, rc = 0;
     put_fails = put_errno = 0;
     put_first[0] = 0;
@@ -179,6 +194,7 @@ int hltb_mystats_export(char *why, size_t cap) {
             const char *last = (const char *)sqlite3_column_text(q, 3);
             if (!usable(id, sec))
                 continue;
+            add_recent(recent_ids, recent_dates, id, last);
             rows++;
             const char *first = (const char *)sqlite3_column_text(q, 4);
             long long week = sqlite3_column_int64(q, 5), avg = sec / (sessions > 0 ? sessions : 1);
@@ -190,6 +206,14 @@ int hltb_mystats_export(char *why, size_t cap) {
                      week / 60 % 60, avg / 3600, avg / 60 % 60, last ? last : "?", first ? first : "?");
             written += put(id, text);
         }
+    }
+    if (recent_ids[0][0]) {
+        char recent[24];
+        if (recent_ids[1][0])
+            snprintf(recent, sizeof recent, "%s\n%s", recent_ids[0], recent_ids[1]);
+        else
+            snprintf(recent, sizeof recent, "%s", recent_ids[0]);
+        (void)put("_RECENT", recent);
     }
     snprintf(journal, sizeof journal, "rc=%d rows=%d %s", rc, rows,
              rc == SQLITE_DONE ? "ok" : sqlite3_errmsg(db));

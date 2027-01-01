@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "cache.h"
 #include "catalog.h"
+#include "dashboard.h"
 #include "hltb.h"
 #include "native_protocol.h"
 #include "rest.h"
+#include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -1032,40 +1034,116 @@ static int build_card(struct tracked *t, void *container, const struct card_data
 #undef TEXT_AT
 #undef BOX_AT
 }
-static int build_dashboard_placeholder(struct tracked *t, void *container) {
-    static const float white[4] = {1, 1, 1, 1};
-    if (t->part_count >= CARD_PARTS)
+#define DASHBOARD_LINES 7
+#define DASHBOARD_WIDTH 1920.0f
+#define DASHBOARD_HEIGHT 960.0f
+static char dashboard_text[DASHBOARD_LINES][160] = {
+    "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " "};
+
+static int build_dashboard(struct tracked *t, void *container) {
+    static const float y[DASHBOARD_LINES] = {84, 120, 174, 270, 308, 356, 404};
+    static const int size[DASHBOARD_LINES] = {19, 34, 27, 19, 27, 27, 27};
+    char lines[DASHBOARD_LINES][160];
+    pthread_mutex_lock(&cache_mutex);
+    memcpy(lines, dashboard_text, sizeof lines);
+    pthread_mutex_unlock(&cache_mutex);
+    float backdrop[4] = {0, 0, 0, 0.96f};
+    void *backdrop_args[] = {backdrop};
+    if (!call(set_background, container, backdrop_args, NULL) ||
+        !card_part(t, container, "QuestLamp", 110, 20, 700, 54, 34, card_accent))
         return 0;
-    void *label = mono_object_new(mono_domain_get(), label_class);
-    uint32_t handle = label ? retain(label) : 0;
-    if (!handle || !call(label_ctor, label, NULL, NULL)) {
-        release(handle);
-        return 0;
+    for (int i = 0; i < DASHBOARD_LINES; i++) {
+        const float *color = i == 0 || i == 3 ? card_accent : i == 2 ? card_grey : card_white;
+        if (!card_part(t, container, lines[i], 110, y[i], 1600, size[i] * 1.5f, size[i], color))
+            return 0;
     }
-    t->parts[t->part_count++] = handle;
-    void *text = mono_string_new(mono_domain_get(), "QuestLamp");
-    uint32_t text_handle = text ? retain(text) : 0;
-    int lines = 1;
-    bool fit = true;
-    void *text_args[] = {text}, *line_args[] = {&lines}, *fit_args[] = {&fit};
-    if (!text_handle || !label_style(mono_gchandle_get_target(t->title), label, 72, white) ||
-        !call(set_max_lines, label, line_args, NULL) ||
-        !call(fit_height, label, fit_args, NULL) ||
-        !call(label_text, label, text_args, NULL)) {
-        release(text_handle);
-        return 0;
+    return 1;
+}
+
+static int installed_title(const char *id) { return find_game_by_id(id) >= 0; }
+
+static int read_dashboard_text(const char *path, char *buffer, size_t cap) {
+    if (!buffer || cap < 2)
+        return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        int err = errno;
+        buffer[0] = 0;
+        if (err != ENOENT)
+            log_event("dashboard read failed path=%s errno=%d\n", path, err);
+        return err == ENOENT ? 0 : -1;
     }
-    release(text_handle);
-    float width = 0;
-    if (!metric_width(label, &width) || width <= 0 || width > 1700)
-        width = 600;
-    float label_width = width + 24.0f;
-    float x = (1920.0f - label_width) / 2.0f;
-    float y = (960.0f - 112.0f) / 2.0f;
-    void *args[] = {label};
-    return set_float(set_x, label, x) && set_float(set_y, label, y) &&
-           set_float(set_width, label, label_width) && set_float(set_height, label, 112.0f) &&
-           call(append_child, container, args, NULL);
+    size_t got = fread(buffer, 1, cap - 1, f);
+    int err = ferror(f) ? (errno ? errno : EIO) : 0;
+    int extra = fgetc(f);
+    if (!err && extra != EOF)
+        err = EOVERFLOW;
+    if (fclose(f) && !err)
+        err = errno ? errno : EIO;
+    if (err) {
+        buffer[0] = 0;
+        log_event("dashboard read failed path=%s errno=%d\n", path, err);
+        return -1;
+    }
+    buffer[got] = 0;
+    return 1;
+}
+
+/* Worker thread only: local files, no network. */
+static void refresh_dashboard(int tile) {
+    static char stats[48 * 1024], trophies[48 * 1024];
+    int stats_status =
+        read_dashboard_text(HLTB_STATS_DIR "/hltb-my-stats.txt", stats, sizeof stats);
+    int trophies_status =
+        read_dashboard_text(HLTB_STATS_DIR "/hltb-my-trophy.txt", trophies, sizeof trophies);
+    struct hltb_dashboard data;
+    hltb_dashboard_parse(stats, trophies, dashboard_id, installed_title, &data);
+
+    char lines[DASHBOARD_LINES][160] = {
+        "CONTINUE PLAYING", "No data yet", " ", "ALMOST THERE", "No data yet", " ", " "};
+    if (stats_status < 0) {
+        snprintf(lines[1], sizeof lines[1], "Playtime data unavailable");
+        snprintf(lines[2], sizeof lines[2], "Check hltb-native.log for details");
+    }
+    int recent = data.recent[0] ? find_game_by_id(data.recent) : -1;
+    if (stats_status >= 0 && recent >= 0) {
+        snprintf(lines[1], sizeof lines[1], "%.150s", games[recent].title);
+        hltb_result estimate = {0};
+        time_t expires = 0;
+        int stale = 0;
+        unsigned main_minutes = 0, played = data.played_minutes;
+        if (!hltb_cache_read_state(games[recent].title, &estimate, &expires, &stale))
+            main_minutes = (unsigned)(estimate.main_seconds / 60);
+        if (!data.played_known)
+            snprintf(lines[2], sizeof lines[2], "Playtime data unavailable");
+        else if (main_minutes > played)
+            snprintf(lines[2], sizeof lines[2],
+                     "Played %uh %02um  |  Main Story %uh %02um  |  %uh %02um left", played / 60,
+                     played % 60, main_minutes / 60, main_minutes % 60,
+                     (main_minutes - played) / 60, (main_minutes - played) % 60);
+        else if (main_minutes)
+            snprintf(lines[2], sizeof lines[2], "Played %uh %02um  |  past the Main Story estimate",
+                     played / 60, played % 60);
+        else
+            snprintf(lines[2], sizeof lines[2], "Played %uh %02um  |  no estimate yet",
+                     played / 60, played % 60);
+    }
+    if (trophies_status < 0 && !data.almost_count)
+        snprintf(lines[4], sizeof lines[4], "Trophy data unavailable");
+    for (unsigned i = 0; i < data.almost_count; i++) {
+        int game = find_game_by_id(data.almost[i].id);
+        if (game >= 0)
+            snprintf(lines[4 + i], sizeof lines[4 + i], "%u%%   %.110s   (%u / %u)",
+                     data.almost[i].percent, games[game].title, data.almost[i].earned,
+                     data.almost[i].total);
+    }
+    pthread_mutex_lock(&cache_mutex);
+    int changed = memcmp(lines, dashboard_text, sizeof lines) != 0;
+    if (changed)
+        memcpy(dashboard_text, lines, sizeof lines);
+    pthread_mutex_unlock(&cache_mutex);
+    if (changed)
+        atomic_fetch_add_explicit(&cache[tile].revision, 1, memory_order_release);
 }
 static void render(struct tracked *t) {
     void *node = mono_gchandle_get_target(t->node);
@@ -1169,8 +1247,8 @@ static void render(struct tracked *t) {
     }
     struct card_data card = {0};
     if (dashboard || parse_card(metrics, &card)) {
-        t->panel_width = dashboard ? 1920.0f : 570.0f;
-        t->panel_height = dashboard ? 960.0f : card.trophies ? 319.2f : 159.6f;
+        t->panel_width = dashboard ? DASHBOARD_WIDTH : 570.0f;
+        t->panel_height = dashboard ? DASHBOARD_HEIGHT : card.trophies ? 319.2f : 159.6f;
         t->measure_ready = 1; /* Fixed size: nothing to measure later. */
         if (!capture_anchors(t, source))
             goto fail;
@@ -1189,7 +1267,7 @@ static void render(struct tracked *t) {
             !(dashboard ? (call(set_background, panel, background_args, NULL) &&
                            set_float(set_radius, panel, 0.0f))
                         : metrics_background(panel)) ||
-            !(dashboard ? build_dashboard_placeholder(t, panel) : build_card(t, panel, &card)) ||
+            !(dashboard ? build_dashboard(t, panel) : build_card(t, panel, &card)) ||
             !position_container(t) ||
             !call(append_child, mono_gchandle_get_target(t->attach_parent), args, NULL))
             goto fail;
@@ -1197,7 +1275,7 @@ static void render(struct tracked *t) {
         t->revision = revision;
         panels_created++;
         log_event("rendered %s title=%s parts=%u handles=%u\n",
-                  dashboard ? "dashboard placeholder" : "card", games[t->index].title,
+                  dashboard ? "dashboard" : "card", games[t->index].title,
                   t->part_count, live_handles);
         return;
     }
@@ -1848,6 +1926,9 @@ __attribute__((visibility("default"), noreturn)) void *elf_main(void *args) {
         /* Coalesce rapid navigation; one worker and at most one lookup in flight.
          * Stale entries (>=7 days) display immediately from cache, then refresh. */
         size_t total = atomic_load_explicit(&game_count, memory_order_acquire);
+        if (index >= 0 && (size_t)index < total && is_dashboard(index) &&
+            stable_ticks++ % 300 == 0)
+            refresh_dashboard(index);
         if (index >= 0 && (size_t)index < total && !is_dashboard(index) &&
             ++stable_ticks >= 3) {
             int cstate = atomic_load_explicit(&cache[index].state, memory_order_acquire);

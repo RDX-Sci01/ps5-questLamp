@@ -43,13 +43,22 @@ days are refreshed in the background.
 - Uses a shared metrics panel and updates it as the selected game changes.
 - Tracks native UI objects with bounded resource ownership and cleanup.
 
-### Dashboard tile (Phase 1)
+### Dashboard tile (Phase 2)
 
-An optional installer adds a QuestLamp placeholder tile. Highlighting
-it displays a static, full-screen QuestLamp panel; highlighting another game
-dismisses the panel. This first phase deliberately contains no dashboard
-statistics or rankings and must be validated on-console before those features
-are added.
+An optional installer adds a QuestLamp tile. Highlighting it displays a
+read-only dashboard with:
+
+- **Continue Playing**: the most recently played installed game with local
+  playtime data, alongside its recorded playtime and cached Main Story estimate
+  when available.
+- **Almost There**: up to three installed games with earned trophies, ranked by
+  trophy progress; completed games and games with no earned trophies are
+  omitted.
+
+The dashboard reads the local playtime and trophy exports; it does not make
+network requests. Missing local data is shown as unavailable or "No data yet."
+Highlighting another game dismisses the panel. The dashboard tile's launch
+behavior is still a placeholder and must not be tested by launching it.
 
 ### Game catalog and statistics
 
@@ -171,15 +180,15 @@ payloads have loaded. It is a single file; nothing else needs to be copied.
 **Restart the console before sending a new build.** The old overlay stays loaded
 in ShellUI until then, and a second copy of the payload will not start.
 
-### Testing the dashboard placeholder
+### Testing the dashboard tile
 
 Send `build/install-tile.elf` to the payload loader once, restart the console,
 then load `build/questlamp.elf` and highlight the QuestLamp tile. Confirm that
-the panel appears, dismisses when another game is highlighted, and still works
-after Rest Mode and wake. Do not launch the tile during this validation; its
-deep link is intentionally a placeholder and launch behavior is not yet
-validated. The installer refuses to overwrite an existing app directory or
-dashboard ID file.
+the dashboard appears with local game and trophy data, dismisses when another
+game is highlighted, and still works after Rest Mode and wake. Do not launch
+the tile; its deep link is intentionally a placeholder and launch behavior is
+not validated. Console validation is still required for this phase. The
+installer refuses to overwrite an existing app directory or dashboard ID file.
 
 ### Payload Manager
 
